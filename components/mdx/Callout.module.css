@@ -1,0 +1,84 @@
+.callout {
+  margin: 28px 0;
+  padding: 16px 20px;
+  border-radius: 8px;
+  border: 1px solid;
+  border-left-width: 3px;
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.icon {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 20px;
+  display: grid;
+  place-items: center;
+  margin-top: 1px;
+}
+
+.body {
+  flex: 1;
+  font-size: 14px;
+  color: var(--text);
+  line-height: 1.55;
+  max-width: none;
+}
+
+.body :global(p) {
+  margin: 0;
+  max-width: none;
+  color: inherit;
+}
+
+.body :global(p + p) {
+  margin-top: 10px;
+}
+
+.body :global(code) {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  padding: 2px 7px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--pink);
+  font-weight: 500;
+}
+
+.body :global(strong) {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.info {
+  background: var(--cyan-soft);
+  border-color: var(--cyan-line);
+  border-left-color: var(--cyan);
+}
+.info .icon {
+  color: var(--cyan);
+}
+
+.warn {
+  background: rgba(232, 121, 249, 0.08);
+  border-color: rgba(232, 121, 249, 0.25);
+  border-left-color: var(--magenta);
+}
+.warn .icon {
+  color: var(--magenta);
+}
+
+.tip {
+  background: rgba(190, 242, 100, 0.06);
+  border-color: rgba(190, 242, 100, 0.25);
+  border-left-color: var(--lime);
+}
+.tip .icon {
+  color: var(--lime);
+  font-style: normal;
+}

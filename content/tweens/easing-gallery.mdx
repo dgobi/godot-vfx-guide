@@ -1,0 +1,81 @@
+---
+title: "Easing gallery"
+group: "Tweens"
+description: "An interactive reference to every transition and ease combination Godot 4 ships with."
+---
+
+import { TweenEasingGallery } from "@/components/demos/TweenEasingGallery";
+
+<Lede>
+  Godot's Tween node can interpolate any property over time, but the *character*
+  of that interpolation — whether it glides, snaps, overshoots, or bounces — is
+  decided by two parameters: a **transition** curve and an **ease** direction.
+</Lede>
+
+<DemoFrame label="TRANSITION × EASE">
+  <TweenEasingGallery />
+</DemoFrame>
+
+Pick any combination above and watch the dot trace the curve while the ball slides across the track. The curve plots *value* against *time*: a diagonal line is linear motion, while curves that bulge up or down describe acceleration and deceleration.
+
+These twelve transitions are every easing function Godot ships with. Most of the time you'll reach for three: `QUAD` or `CUBIC` for natural UI motion, `BACK` for a satisfying snap, and `ELASTIC` or `BOUNCE` when something needs to feel **alive**.
+
+<KeyPoints>
+  <KeyPoint title="Transition" accent="cyan">
+    The **shape** of the curve. Defines how acceleration is distributed across the duration — gentle, sharp, overshooting, wobbling.
+  </KeyPoint>
+  <KeyPoint title="Ease" accent="magenta">
+    The **direction** the transition applies. IN is slow-to-fast, OUT is fast-to-slow, IN_OUT is both ends eased, OUT_IN reverses the pairing.
+  </KeyPoint>
+</KeyPoints>
+
+<Callout variant="tip">
+  **The 80/20 of easing:** for most game UI and VFX, `TRANS_QUAD` with `EASE_OUT` is the default that will never steer you wrong. It's the easing equivalent of Helvetica — boring to some, perfect to most.
+</Callout>
+
+## Implementation
+
+In Godot 4, `Tween` is a node you create at runtime rather than one you place in the scene tree. Call `create_tween()` on any node, then chain property tweens with `tween_property()`. Transitions and eases are applied per-tween with `set_trans()` and `set_ease()`.
+
+```gdscript title="res://vfx/tween_examples.gd"
+extends Node2D
+
+# Elastic pop-in: great for pickups, dialogs, anything that should feel "alive"
+func elastic_pop_in() -> void:
+    scale = Vector2.ZERO
+    var tween := create_tween()
+    tween.set_trans(Tween.TRANS_ELASTIC)
+    tween.set_ease(Tween.EASE_OUT)
+    tween.tween_property(self, "scale", Vector2.ONE, 0.6)
+
+# Satisfying snap: BACK overshoots slightly before settling
+func snap_into_place(target: Vector2) -> void:
+    create_tween() \
+        .set_trans(Tween.TRANS_BACK) \
+        .set_ease(Tween.EASE_OUT) \
+        .tween_property(self, "position", target, 0.4)
+
+# Quick and natural: the default-of-defaults
+func soft_fade_out() -> void:
+    var tween := create_tween()
+    tween.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+    tween.tween_property(self, "modulate:a", 0.0, 0.25)
+```
+
+<Callout variant="warn">
+  **Tweens are one-shot by default.** When a Tween finishes, it's killed automatically. If you want to replay an effect, call `create_tween()` again — don't try to reuse a finished tween reference. For looping motion, chain `.set_loops()` before your first `tween_property()`.
+</Callout>
+
+## When to reach for *which*
+
+A loose taxonomy, based on what each curve *feels like*.
+
+**LINEAR** is the only curve you should almost never use. It reads as mechanical and unfinished — fine for data visualizations, wrong for anything with personality. **SINE, QUAD, CUBIC** are the natural-motion workhorses: gentle acceleration into a settled stop. **QUART, QUINT, EXPO** are the same shape but more dramatic, useful when something needs emphasis. **CIRC** is a specialty curve that feels like a magnet pulling the value home.
+
+**BACK** is your snap: the value overshoots the target slightly and settles, giving the motion a tiny "oomph." **ELASTIC** is BACK's hyperactive cousin — it wobbles past the target multiple times, landing after a few oscillations. **BOUNCE** simulates a ball hitting the floor: multiple decaying bounces before rest. **SPRING** (new in Godot 4.4+) is a physics-based damped oscillation that tends to feel more natural than ELASTIC for UI.
+
+## Mental model
+
+Think of transition as the *personality* of the motion and ease as the *timing*. A BACK transition with EASE_OUT snaps at the end; with EASE_IN it pulls back before lunging forward; with EASE_IN_OUT it does both — pull back, then overshoot. The same personality, read in different directions.
+
+The gallery above exists so you can audition these combinations without writing a single line of code. Once a combination feels right, copy the pattern from the snippet and ship it. You'll reach for the same five or six for months — that's normal, and the sign that you've found your voice.

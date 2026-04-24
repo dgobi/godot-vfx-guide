@@ -1,0 +1,22 @@
+.lede {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 22px;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  margin-bottom: 28px;
+  max-width: 58ch;
+}
+
+.lede :global(em) {
+  font-family: var(--font-display);
+  font-style: italic;
+  color: var(--cyan);
+  font-size: 1em;
+}
+
+.lede :global(strong) {
+  color: var(--text);
+  font-weight: 500;
+}

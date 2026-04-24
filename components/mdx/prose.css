@@ -1,0 +1,177 @@
+/* ============================================================
+   MDX PROSE — element-level styling for markdown-rendered content.
+   Scoped under .mdx-prose so it never leaks into other layouts.
+   Match prototype typography precisely.
+   ============================================================ */
+
+.mdx-prose {
+  color: var(--text);
+}
+
+.mdx-prose > * + * {
+  margin-top: 18px;
+}
+
+.mdx-prose p {
+  color: #c8cbdc;
+  max-width: 68ch;
+  margin: 0 0 18px;
+}
+.mdx-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.mdx-prose p strong,
+.mdx-prose li strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.mdx-prose p em,
+.mdx-prose li em {
+  font-family: var(--font-display);
+  font-style: italic;
+  color: var(--cyan);
+  font-size: 1.05em;
+}
+
+/* Headings */
+.mdx-prose h2 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 34px;
+  line-height: 1.1;
+  letter-spacing: -0.018em;
+  margin: 52px 0 18px;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  color: var(--text);
+}
+
+.mdx-prose h2::before {
+  content: "#";
+  color: var(--cyan);
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+.mdx-prose h2 em {
+  font-style: italic;
+  color: var(--magenta);
+}
+
+.mdx-prose h3 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 24px;
+  letter-spacing: -0.015em;
+  color: var(--text);
+  margin: 36px 0 12px;
+}
+
+.mdx-prose h3 em {
+  font-style: italic;
+  color: var(--cyan);
+}
+
+/* Lists */
+.mdx-prose ul,
+.mdx-prose ol {
+  padding-left: 1.4em;
+  margin: 0 0 18px;
+  color: #c8cbdc;
+  max-width: 68ch;
+}
+
+.mdx-prose ul li,
+.mdx-prose ol li {
+  margin-bottom: 6px;
+}
+
+.mdx-prose ul li::marker {
+  color: var(--cyan);
+}
+
+.mdx-prose ol li::marker {
+  color: var(--magenta);
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+/* Links */
+.mdx-prose a {
+  color: var(--cyan);
+  text-decoration: underline;
+  text-decoration-color: var(--cyan-line);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.15s;
+}
+.mdx-prose a:hover {
+  text-decoration-color: var(--cyan);
+}
+
+/* Horizontal rule */
+.mdx-prose hr {
+  border: none;
+  height: 1px;
+  background: var(--border);
+  margin: 44px 0;
+}
+
+/* Blockquote */
+.mdx-prose blockquote {
+  margin: 24px 0;
+  padding: 2px 0 2px 18px;
+  border-left: 2px solid var(--magenta);
+  color: var(--text-muted);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 18px;
+}
+
+/* Inline code (not fenced blocks) */
+.mdx-prose :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  padding: 2px 7px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--pink);
+  font-weight: 500;
+}
+
+/* Tables (remark-gfm) */
+.mdx-prose table {
+  border-collapse: collapse;
+  margin: 24px 0;
+  font-size: 13.5px;
+  width: 100%;
+  max-width: 100%;
+}
+
+.mdx-prose thead th {
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.mdx-prose tbody td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  color: #c8cbdc;
+  vertical-align: top;
+}
+
+.mdx-prose tbody tr:last-child td {
+  border-bottom: none;
+}

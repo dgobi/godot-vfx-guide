@@ -1,0 +1,297 @@
+.root {
+  display: block;
+}
+
+/* ===== STAGE (curve + track) ===== */
+
+.stage {
+  background:
+    linear-gradient(var(--bg-deep), var(--bg-deep)) padding-box,
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 255, 255, 0.015) 0 1px,
+      transparent 1px 8px
+    );
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px;
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 24px;
+  align-items: center;
+}
+
+.curveBox {
+  position: relative;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+  aspect-ratio: 1;
+}
+
+.curveBox svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.gridMid {
+  stroke: rgba(255, 255, 255, 0.04);
+  stroke-width: 1;
+}
+
+.refZero {
+  stroke: rgba(255, 255, 255, 0.1);
+  stroke-width: 1;
+}
+
+.refOne {
+  stroke: rgba(34, 211, 238, 0.22);
+  stroke-width: 1;
+  stroke-dasharray: 2, 2;
+}
+
+.axis {
+  stroke: var(--text-fade);
+  stroke-width: 1;
+}
+
+.curvePath {
+  stroke: var(--cyan);
+  stroke-width: 2.2;
+  fill: none;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px var(--cyan-glow));
+}
+
+.curveDot {
+  fill: var(--magenta);
+  filter: drop-shadow(0 0 6px rgba(232, 121, 249, 0.5));
+}
+
+.valLabel {
+  fill: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  letter-spacing: 0.04em;
+}
+
+/* ===== TRACK ===== */
+
+.trackWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.track {
+  position: relative;
+  height: 60px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.trackLine {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 1px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--border-strong) 0 4px,
+    transparent 4px 8px
+  );
+}
+
+.trackStart,
+.trackEnd {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.trackStart {
+  left: 20px;
+}
+
+.trackEnd {
+  right: 20px;
+}
+
+.trackBall {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--magenta);
+  box-shadow:
+    0 0 16px rgba(232, 121, 249, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  will-change: left;
+}
+
+.readout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.state {
+  color: var(--cyan);
+}
+
+.playBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--cyan-soft);
+  color: var(--cyan);
+  border: 1px solid var(--cyan-line);
+  padding: 5px 10px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.playBtn:hover {
+  background: rgba(34, 211, 238, 0.2);
+}
+
+.playBtn:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+/* ===== CONTROLS ===== */
+
+.controls {
+  margin-top: 22px;
+}
+
+.sectionTitle {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sectionTitle::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.transGrid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  margin-bottom: 18px;
+}
+
+.easeGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.easeBtn {
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  padding: 7px 8px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+
+.easeBtn:hover {
+  color: var(--text);
+  border-color: var(--border-accent);
+  background: var(--surface-hover);
+}
+
+.easeBtnActive {
+  color: var(--cyan);
+  border-color: var(--cyan-line);
+  background: var(--cyan-soft);
+}
+
+.easeBtnActive:hover {
+  color: var(--cyan);
+  border-color: var(--cyan-line);
+  background: var(--cyan-soft);
+}
+
+.easeBtn:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+/* ===== FOOT ===== */
+
+.foot {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+  letter-spacing: 0.04em;
+}
+
+.current {
+  color: var(--magenta);
+  font-weight: 500;
+}
+
+/* ===== RESPONSIVE ===== */
+
+@media (max-width: 720px) {
+  .stage {
+    grid-template-columns: 1fr;
+  }
+  .curveBox {
+    max-width: 200px;
+    margin: 0 auto;
+  }
+  .transGrid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .easeGrid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
