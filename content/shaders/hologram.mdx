@@ -1,0 +1,118 @@
+---
+title: "Hologram"
+group: "Shader VFX"
+description: "Scan lines + flicker + RGB fringe. Three ingredients, infinite sci-fi."
+---
+
+<Lede>
+  A hologram is **scan lines, flicker, and RGB fringing** layered on a mostly-transparent base. Anything with those three effects reads as "projection" to the player's eye — quest-giver projections, NPC holograms, data-pad readouts, Star-Wars-style messages. The shader is compact; the result carries an entire visual genre.
+</Lede>
+
+## The shader
+
+```gdscript title="res://vfx/hologram.gdshader"
+shader_type canvas_item;
+
+uniform float opacity : hint_range(0.0, 1.0) = 0.7;
+uniform vec4 tint : source_color = vec4(0.5, 0.9, 1.0, 1.0);
+uniform float scanline_count : hint_range(10.0, 200.0) = 80.0;
+uniform float scanline_intensity : hint_range(0.0, 1.0) = 0.25;
+uniform float scroll_speed : hint_range(-2.0, 2.0) = 0.3;
+uniform float rgb_split : hint_range(0.0, 0.02) = 0.003;
+uniform float flicker_intensity : hint_range(0.0, 0.5) = 0.08;
+
+float hash(float x) {
+    return fract(sin(x * 12.9898) * 43758.5453);
+}
+
+void fragment() {
+    // RGB fringing — sample three offset channels
+    float r = texture(TEXTURE, UV + vec2(rgb_split, 0.0)).r;
+    float g = texture(TEXTURE, UV).g;
+    float b = texture(TEXTURE, UV - vec2(rgb_split, 0.0)).b;
+    float a = texture(TEXTURE, UV).a;
+    vec3 rgb = vec3(r, g, b);
+
+    // Scan lines — horizontal bands scrolling over time
+    float scan_y = UV.y * scanline_count + TIME * scroll_speed * scanline_count;
+    float scan = 1.0 - scanline_intensity * (0.5 + 0.5 * sin(scan_y * 6.2831));
+
+    // Flicker — per-frame global jitter
+    float flicker = 1.0 - flicker_intensity * hash(floor(TIME * 60.0));
+
+    // Apply tint, scan, flicker
+    rgb = rgb * tint.rgb * scan * flicker;
+
+    COLOR = vec4(rgb, a * opacity);
+}
+```
+
+## The three layered effects
+
+<KeyPoints>
+  <KeyPoint title="Scan lines" accent="cyan">
+    Horizontal bands of alternating brightness, scrolling vertically. `scanline_count = 80` is a good default; crank up for a finer CRT look, down for a heavier retro feel. `scroll_speed` adds life — without it the scan lines look painted on.
+  </KeyPoint>
+  <KeyPoint title="RGB split" accent="magenta">
+    Samples the red and blue channels at a slight horizontal offset. Gives the "cheap video transmission" look. Keep `rgb_split` tiny (0.002–0.005) — any larger and it reads as a 3D movie effect.
+  </KeyPoint>
+</KeyPoints>
+
+Third: **flicker**. A per-frame multiplier that varies with `hash(floor(TIME * 60.0))`. Multiplying by `floor(TIME * 60.0)` quantizes to 60 Hz "frames" — each frame gets its own random value. Without the floor, the flicker would be smooth; with it, the flicker is *staccato*, which reads as signal interference.
+
+## Driving it
+
+The hologram shader is usually *always on* — it doesn't animate over a beat, it provides a constant visual state. You'd tween `opacity` for fade-in / fade-out transitions:
+
+```gdscript title="res://vfx/hologram_presence.gd"
+extends Sprite2D
+
+@onready var _material: ShaderMaterial = material as ShaderMaterial
+
+func reveal() -> void:
+    _material.set_shader_parameter("opacity", 0.0)
+    var tween := create_tween()
+    tween.tween_method(_set_opacity, 0.0, 0.8, 0.6)
+
+func dismiss() -> void:
+    var tween := create_tween()
+    tween.tween_method(_set_opacity, 0.8, 0.0, 0.4)
+    tween.tween_callback(queue_free)
+
+func _set_opacity(v: float) -> void:
+    _material.set_shader_parameter("opacity", v)
+```
+
+For *dramatic* hologram appearances (a glitchy fade-in), combine this with temporary bumps in `flicker_intensity` and `rgb_split` during the entry:
+
+```gdscript title="res://vfx/hologram_dramatic_entry.gd"
+func glitchy_reveal() -> void:
+    var tween := create_tween().set_parallel(true)
+
+    # Opacity ramps up smoothly
+    tween.tween_method(_set_opacity, 0.0, 0.8, 0.8)
+
+    # RGB split and flicker spike, then settle
+    tween.tween_method(_set_split, 0.02, 0.003, 0.8)
+    tween.tween_method(_set_flicker, 0.4, 0.08, 0.8)
+```
+
+The overall effect: the hologram arrives noisy and settles into a stable projection.
+
+## Variations
+
+**Pure cyan tint:** default the `tint` to `(0.2, 0.9, 1.0)` for the classic sci-fi blue. Magenta `(0.9, 0.3, 1.0)` for alien; green `(0.4, 1.0, 0.5)` for The Matrix.
+
+**Damaged hologram (unstable):** crank `flicker_intensity` to 0.3+ and `rgb_split` to 0.015. Reads as a broken transmission. Use for story beats where the communication is "failing."
+
+**Thin scan lines (CRT):** `scanline_count = 200`, `scanline_intensity = 0.5`. Dense enough to read as raster lines rather than projected bands.
+
+## Gotchas
+
+- **Holograms need emission in 3D scenes.** A 2D `canvas_item` shader with this code will render correctly. For 3D (billboarded plane with the shader), convert to `spatial` shader and use `EMISSION` instead of `COLOR` so the hologram glows through bloom.
+- **RGB split reads wrong at large sizes.** At full-screen scale, the chromatic shift becomes a cartoon chromatic-aberration effect rather than a subtle hologram artifact. Keep `rgb_split` under 0.01 regardless of sprite size.
+- **Scan lines alias badly on non-integer UV scales.** If the sprite is rendered at 1.5× zoom, scan lines get weirdly non-uniform. Use `hint_default_white` on the texture filter or adjust `scanline_count` to match the displayed resolution.
+
+## Mental model
+
+A hologram is **a projected image with artifacts**. Each of the three effects (scan lines, RGB split, flicker) is a plausible technical flaw of a real-world video projection. Applied together, they tell the player "this isn't a physical thing, it's a transmission." Dial any one too far and the illusion breaks — dial all three in moderation and you get the effect without thinking about it.

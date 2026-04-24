@@ -1,0 +1,108 @@
+---
+title: "A quick shader primer"
+group: "Shader VFX"
+description: "Just enough shader vocabulary to read the other eight pages. Not a GLSL course — a recipe-book foreword."
+---
+
+<Lede>
+  A shader is **a small program that runs on the GPU, once per pixel (fragment shader) or once per vertex (vertex shader)**. For VFX in Godot, you'll write almost exclusively fragment shaders attached to 2D or 3D materials. The vocabulary is small, the patterns repeat, and the rest of this section is *recipes* — which means this page is the last time you'll see jargon for its own sake.
+</Lede>
+
+## The three shader languages you'll touch
+
+Godot 4 uses a C-like shading language called **GDSL** — derived from GLSL with some Godot-specific conveniences. Three flavors matter for VFX:
+
+<KeyPoints>
+  <KeyPoint title="canvas_item" accent="cyan">
+    For **2D** materials. Runs against a 2D texture. Most hit flashes, dissolves, outlines, and damage vignettes start here. `TEXTURE` is your sprite; `UV` is where you are on it; `COLOR` is what you output.
+  </KeyPoint>
+  <KeyPoint title="spatial" accent="magenta">
+    For **3D** materials. Runs against a 3D mesh. Hologram, shield bubble, water surface — 3D-only effects live here. Extra vocabulary: `ALBEDO`, `EMISSION`, `NORMAL`, `ROUGHNESS`.
+  </KeyPoint>
+</KeyPoints>
+
+The third: **`particles`** — the process shader covered in [Particle shaders](/guide/gpu-particles-3d/particle-shaders). Uses its own `start()` and `process()` functions, not `fragment()`. Skip it until you're writing custom particle motion.
+
+## The template every shader page follows
+
+Nearly every shader in this guide starts with this skeleton:
+
+```glsl title="res://vfx/template.gdshader"
+shader_type canvas_item;
+
+// UNIFORMS — values you set from GDScript and the shader reads each pixel.
+uniform float my_value : hint_range(0.0, 1.0) = 0.5;
+uniform vec4 my_color : source_color = vec4(1.0);
+
+void fragment() {
+    // COLOR is the output. TEXTURE + UV read the source sprite.
+    vec4 source = texture(TEXTURE, UV);
+    COLOR = source * my_color;
+}
+```
+
+Three things worth recognizing:
+
+- **`hint_range(min, max)` + `= default`** — creates a slider in Godot's inspector. Never write shader uniforms without hints; the editor UX gets infinitely better.
+- **`source_color`** — tells Godot the uniform is sRGB color (rather than an arbitrary `vec4`). Ensures the editor's color picker behaves correctly.
+- **`texture(TEXTURE, UV)`** — samples the assigned sprite at the current pixel's UV coordinate. This is the one operation you'll use in *every* canvas_item shader.
+
+## Uniforms, varyings, built-ins
+
+Three kinds of variables show up in fragment shaders:
+
+- **Uniforms** (`uniform float x;`) — values set from outside the shader (GDScript, inspector). Same across every pixel for one frame.
+- **Varyings** (`varying vec2 x;`) — values interpolated from the vertex shader. Rare in VFX; you'll usually skip them.
+- **Built-ins** — names Godot fills in automatically. For canvas_item fragments: `UV`, `TEXTURE`, `COLOR`, `SCREEN_UV`, `SCREEN_TEXTURE`, `TIME`, `MODELVIEW_MATRIX`. You mostly use `UV`, `TEXTURE`, `COLOR`, and `TIME`.
+
+## Setting uniforms from GDScript
+
+Every shader effect animation in this guide works the same way: **a tween drives a shader uniform**. See [tween_method](/guide/tweens/tween-method) for the full pattern, but the shape is:
+
+```gdscript title="res://vfx/driving_shader_uniform.gd"
+@onready var _material: ShaderMaterial = material as ShaderMaterial
+
+func hit_flash(duration: float = 0.15) -> void:
+    var tween := create_tween()
+    tween.tween_method(_set_flash, 1.0, 0.0, duration) \
+        .set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+
+func _set_flash(value: float) -> void:
+    _material.set_shader_parameter("flash_amount", value)
+```
+
+`set_shader_parameter("name", value)` and `get_shader_parameter("name")` are the two methods you'll use constantly. They take the uniform name as a string and accept any type the shader declares.
+
+## What's not in this section
+
+<Callout variant="info">
+  **These pages are recipes, not a GLSL tutorial.** If you want to understand *why* noise functions work, or the math behind Fresnel, the right resource is **[The Book of Shaders](https://thebookofshaders.com/)** — a free interactive tutorial that goes much deeper than Godot-specific work allows. This guide teaches "how to reach for each shader in a VFX context," not "how to write shaders from scratch."
+</Callout>
+
+## Performance heuristics
+
+A few rules that hold across all shader VFX:
+
+- **Fragment shaders run per-pixel.** A 1920×1080 screen has ~2 million pixels. Every operation in `fragment()` runs 2 million times per frame on the target resolution.
+- **`SCREEN_TEXTURE` is expensive.** Sampling the screen texture for effects like heat-haze forces Godot to copy the framebuffer before the shader runs. Use sparingly.
+- **Noise functions in shaders are cheap** compared to textures — one `hash()` call is faster than one `texture()` call. Prefer inline noise when possible.
+- **Conditionals (`if`) slow shaders down** — GPUs execute both branches when a conditional is nearby. Prefer `mix(a, b, step(x, y))` over `if (x < y) { ... }` for hot paths.
+
+These matter for tight inner loops; for a single hit flash or dissolve on a single sprite, none of it's a concern.
+
+## What you'll learn over the next eight pages
+
+Eight recipes, each a self-contained shader with its uniforms, its variations, and when to reach for it:
+
+- **[Hit flash](/guide/shaders/hit-flash)** — the most common shader effect, 4 lines of code
+- **[Dissolve](/guide/shaders/dissolve)** — burn-away effect with animated edge
+- **[Outline](/guide/shaders/outline)** — per-sprite outline without a separate mesh
+- **[Hologram](/guide/shaders/hologram)** — scan lines, flicker, RGB separation
+- **[Shield bubble](/guide/shaders/shield-bubble)** — Fresnel glow + impact ripple
+- **[Water surface](/guide/shaders/water-surface)** — time-animated wave distortion
+- **[Heat haze](/guide/shaders/heat-haze)** — screen-space distortion overlay
+- **[Damage vignette](/guide/shaders/damage-vignette)** — full-screen red overlay with pulse
+
+## Mental model
+
+A shader in your VFX toolkit is **a tiny image-editing program attached to a sprite**. It doesn't know anything about your game logic — it only knows the pixel it's currently drawing and the uniforms you handed it. That constraint is also what makes shaders fast and reusable: once you've written "hit flash," you can drop it on any sprite in the game. Eight recipes, applied liberally, cover almost every shader moment a 2D game needs.

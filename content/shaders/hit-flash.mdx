@@ -1,0 +1,110 @@
+---
+title: "Hit flash"
+group: "Shader VFX"
+description: "Four lines of shader code. The most-used VFX effect in any 2D game."
+---
+
+import { HitFlashDemo } from "@/components/shaders/HitFlashDemo";
+
+<Lede>
+  A hit flash is **the thing that turns a damage number into a hit**. Without it, the numerical display "150" is just a label floating over an unchanged sprite. With it — a 120 ms pulse of white — the player *feels* the impact before reading the number. This is the smallest shader in the guide, and by share of "bang-for-line-of-code" it's probably the most important.
+</Lede>
+
+<DemoFrame label="HIT FLASH">
+  <HitFlashDemo />
+</DemoFrame>
+
+Click the sprite — or the **FIRE** button — to trigger the flash. Drag the sliders to feel the shape of the effect at different intensities and durations. A peak intensity of 0.85 over 150 ms is a solid default for most 2D games.
+
+## The shader
+
+```gdscript title="res://vfx/hit_flash.gdshader"
+shader_type canvas_item;
+
+uniform float flash_amount : hint_range(0.0, 1.0) = 0.0;
+uniform vec4 flash_color : source_color = vec4(1.0);
+
+void fragment() {
+    vec4 source = texture(TEXTURE, UV);
+    // Mix the sprite color toward flash_color by flash_amount.
+    // Keep the sprite's alpha — we only want to recolor opaque pixels.
+    vec3 mixed = mix(source.rgb, flash_color.rgb, flash_amount);
+    COLOR = vec4(mixed, source.a);
+}
+```
+
+Four uniforms-and-one-line of arithmetic. That's the whole shader.
+
+## What each uniform does
+
+<KeyPoints>
+  <KeyPoint title="flash_amount" accent="cyan">
+    The **scalar driver** of the effect. 0 = original sprite, 1 = fully `flash_color`. Animate this from 1 → 0 over ~150 ms for a standard flash. Tween it with `tween_method()` and `set_shader_parameter()`.
+  </KeyPoint>
+  <KeyPoint title="flash_color" accent="magenta">
+    The **color to mix toward**. White is canonical for "hit," but you can swap for red (damage), cyan (freeze), yellow (status), or any gameplay-signaling hue.
+  </KeyPoint>
+</KeyPoints>
+
+## Driving it from GDScript
+
+```gdscript title="res://vfx/enemy_hit_flash.gd"
+extends Sprite2D
+
+@onready var _material: ShaderMaterial = material as ShaderMaterial
+
+func take_damage(amount: int) -> void:
+    # ... your damage logic ...
+    flash_white(0.15)
+
+func flash_white(duration: float) -> void:
+    var tween := create_tween()
+    tween.tween_method(_set_flash, 1.0, 0.0, duration) \
+        .set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+
+func _set_flash(value: float) -> void:
+    _material.set_shader_parameter("flash_amount", value)
+```
+
+`TRANS_QUART` + `EASE_OUT` is the shape that feels like a hit — fast peak, then a curved tail. Linear decay feels *mechanical*; a sharp curve feels *physical*.
+
+## Variations
+
+**Damage-colored flash:** set `flash_color` to red when the target takes regular damage, yellow for status ailments, cyan for elemental. One shader, one uniform, many meanings.
+
+**Double-tap flash:** schedule two quick flashes 60 ms apart instead of one 150 ms flash. Reads as "crit" in fighting games — a rapid double-pulse is subtly different from a single hit and sells "this one was special."
+
+```gdscript title="res://vfx/double_flash_crit.gd"
+func flash_crit() -> void:
+    var tween := create_tween()
+    tween.tween_method(_set_flash, 1.0, 0.0, 0.06)
+    tween.tween_interval(0.04)
+    tween.tween_method(_set_flash, 1.0, 0.0, 0.1)
+```
+
+**Tinted flash (not white):** swap the `mix()` for a multiplicative tint to keep sprite detail visible during the flash. Useful for character-specific hit colors (a red character flashes brighter red rather than washing to white).
+
+```glsl title="res://vfx/hit_flash_tinted.gdshader"
+shader_type canvas_item;
+
+uniform float flash_amount : hint_range(0.0, 1.0) = 0.0;
+uniform vec4 flash_color : source_color = vec4(1.2, 0.4, 0.4, 1.0);
+
+void fragment() {
+    vec4 source = texture(TEXTURE, UV);
+    vec3 tinted = source.rgb * (1.0 + flash_color.rgb * flash_amount);
+    COLOR = vec4(tinted, source.a);
+}
+```
+
+**Screen-wide flash (whole scene):** apply this shader on a `ColorRect` covering the full screen, with `flash_color.a = 0.0` at rest. Trigger via tween for a "camera hit" effect — pair with a screen shake for AAA-feel damage feedback.
+
+## Gotchas
+
+- **Alpha must be preserved.** `COLOR = vec4(vec3(1.0), 1.0)` would flash transparent pixels white, painting a box around your sprite. Always output `source.a`.
+- **Shader uniforms default to their declared values.** If you forget to set `flash_amount = 0.0` before first assignment, you might see a one-frame flash on scene load. Explicitly set it to 0 in `_ready()` to be safe.
+- **`ShaderMaterial` must be unique per-sprite if they flash independently.** Two sprites sharing the same `ShaderMaterial` resource will flash together. Use `material.duplicate()` or instantiate a new `ShaderMaterial` for each.
+
+## Mental model
+
+The hit flash is **one uniform, one tween, one impact**. Every time your game needs to say "something just happened to this sprite," this is the shader. Keep it short (sub-200 ms), keep the curve sharp, and keep the flash color meaningful — don't flash just for decoration, flash to signal state changes. Once wired up, you'll add hit flashes to everything and the game will feel 30% more responsive for almost no code.

@@ -1,0 +1,132 @@
+---
+title: "Water surface"
+group: "Shader VFX"
+description: "Noise-driven displacement + foam lines + reflective tint. The shader behind puddles, ponds, and ocean surfaces."
+---
+
+<Lede>
+  A water surface is three ingredients: **noise-animated UV displacement** (wave motion), a **foam/crest highlight** (where the waves peak), and a **reflective color tint** (the water's depth and clarity). Combine them on a flat plane and you have a surface that reads as water — whether it's a puddle, a pond, or an ocean.
+</Lede>
+
+## The shader (2D top-down water)
+
+```gdscript title="res://vfx/water_surface_2d.gdshader"
+shader_type canvas_item;
+
+uniform vec4 deep_color : source_color = vec4(0.05, 0.15, 0.35, 1.0);
+uniform vec4 shallow_color : source_color = vec4(0.15, 0.5, 0.7, 1.0);
+uniform vec4 foam_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+uniform float wave_scale : hint_range(0.5, 20.0) = 6.0;
+uniform float wave_speed : hint_range(0.0, 2.0) = 0.3;
+uniform float wave_amplitude : hint_range(0.0, 0.1) = 0.025;
+uniform float foam_threshold : hint_range(0.6, 1.0) = 0.85;
+uniform float foam_softness : hint_range(0.0, 0.2) = 0.05;
+
+float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float value_noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    float a = hash(i);
+    float b = hash(i + vec2(1.0, 0.0));
+    float c = hash(i + vec2(0.0, 1.0));
+    float d = hash(i + vec2(1.0, 1.0));
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm(vec2 p) {
+    float f = 0.0;
+    float amp = 0.55;
+    for (int i = 0; i < 4; i++) {
+        f += amp * value_noise(p);
+        p *= 2.05;
+        amp *= 0.5;
+    }
+    return f;
+}
+
+void fragment() {
+    // Two noise samples offset in different directions and scrolling at different speeds
+    float noise_a = fbm(UV * wave_scale + vec2(TIME * wave_speed, 0.0));
+    float noise_b = fbm(UV * wave_scale * 0.7 + vec2(0.0, TIME * wave_speed * -0.6));
+    float wave = (noise_a + noise_b) * 0.5;
+
+    // Displace UV for rippling distortion on the sampled texture (if any)
+    vec2 displaced = UV + (wave - 0.5) * wave_amplitude;
+    vec4 source = texture(TEXTURE, displaced);
+
+    // Water color: lerp between deep and shallow based on the wave height
+    vec3 water = mix(deep_color.rgb, shallow_color.rgb, wave);
+
+    // Foam: bright lines where the wave peaks
+    float foam = smoothstep(foam_threshold, foam_threshold + foam_softness, wave);
+    water = mix(water, foam_color.rgb, foam);
+
+    COLOR = vec4(mix(source.rgb, water, 0.85), source.a);
+}
+```
+
+## The three effects
+
+<KeyPoints>
+  <KeyPoint title="Wave displacement" accent="cyan">
+    Two layered `fbm` noise samples scrolling in different directions. The sum is the wave height. Scroll speeds are deliberately different so the waves don't loop visibly.
+  </KeyPoint>
+  <KeyPoint title="Deep / shallow mix" accent="magenta">
+    Dark blue in wave troughs, lighter blue at wave crests. Gives the water apparent *depth* even though it's a flat surface. Tune `deep_color` and `shallow_color` to match your game's mood.
+  </KeyPoint>
+</KeyPoints>
+
+Third: **foam lines** at wave peaks. `smoothstep(threshold, threshold + softness, wave)` turns the noise into a hard-edged mask that highlights only the crests. Lower the threshold for foamier water; raise it for glassy calm.
+
+## Sampling a texture underneath
+
+The `texture(TEXTURE, displaced)` line reads the sprite's original pixel data *after* the wave distortion. On a pond surface, this would be the reflected sky or an underwater tileset. On a transparent water sprite, it can read nothing and the water color is pure.
+
+For top-down games with a static water sprite, leave the texture as a subtle blue gradient and let the wave animation provide the life.
+
+## Variations
+
+**Calm puddle (minimal):** drop `wave_scale` to 2, `wave_amplitude` to 0.005, `foam_threshold` to 0.95. You get subtle, nearly-still water with occasional foam flecks. Good for indoor scenes.
+
+**Stormy ocean (chaotic):** `wave_scale` to 14, `wave_speed` to 0.8, `wave_amplitude` to 0.05. The surface becomes turbulent. Combine with a darker `deep_color` and more foam for heavy seas.
+
+**Radioactive waste (green):** swap `deep_color` to `(0.05, 0.25, 0.05)`, `shallow_color` to `(0.3, 0.7, 0.2)`, `foam_color` to `(0.9, 1.0, 0.4)`. Same physics, sci-fi context.
+
+**3D version (spatial shader on a PlaneMesh):**
+
+```glsl title="res://vfx/water_surface_3d.gdshader"
+shader_type spatial;
+render_mode cull_back;
+
+// ... same uniforms ...
+
+void vertex() {
+    // Optional: displace vertex height for actual geometric waves
+    float wave_a = fbm(UV * wave_scale + vec2(TIME * wave_speed, 0.0));
+    float wave_b = fbm(UV * wave_scale * 0.7 + vec2(0.0, TIME * wave_speed * -0.6));
+    VERTEX.y += ((wave_a + wave_b) * 0.5 - 0.5) * wave_amplitude * 8.0;
+}
+
+void fragment() {
+    // Same color logic, plus a Fresnel-based alpha for transparency
+    ALBEDO = water_color;
+    ROUGHNESS = 0.1;
+    METALLIC = 0.3;
+}
+```
+
+The 3D version gets real geometric waves from `vertex()` displacement. The 2D version fakes it with UV-space distortion — cheaper and often sufficient for top-down games.
+
+## Gotchas
+
+- **Noise is seamless only at matching octaves.** If you tile this water shader across a large area, the underlying `fbm` repeats at the grain of the noise. Blend between two differently-scaled noise fields or use a dedicated tileable noise texture to hide the seams.
+- **Foam on straight edges looks manufactured.** If your water sprite has a perfect rectangular boundary, the foam line runs in exact straight lines at the edges. Add a mask texture to bias the foam away from the boundary, or let the sprite have organic edges.
+- **Performance with 3D vertex displacement.** A 256×256 PlaneMesh at close camera distance runs 65k `fbm()` calls per frame just on vertices. Use an LOD system or subdivision only near the camera.
+
+## Mental model
+
+Water is **displacement + color gradient + peaks highlighted**. Each of those three effects is independently tuneable, which is why the shader handles both "calm puddle" and "stormy sea" by just changing four or five uniform values. Start with conservative defaults and tune toward the mood you want — calm water uses low amplitude, high foam threshold; stormy water uses high amplitude and lower threshold.

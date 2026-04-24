@@ -1,0 +1,122 @@
+---
+title: "Damage vignette"
+group: "Shader VFX"
+description: "Red radial gradient around the screen edge. The shader that tells the player 'you're hurt' before the HP bar does."
+---
+
+<Lede>
+  A damage vignette is **a red radial gradient that darkens at the screen's edges, concentrated strongest when the player takes a hit**. It's pre-rational — the player sees the red before reading any UI. Two lines of shader code, paired with a well-tuned tween, turn "HP number went down" into "I can *feel* the damage."
+</Lede>
+
+## The shader
+
+Apply this to a `ColorRect` covering the entire viewport. Place the rect on a `CanvasLayer` above the game world but below the UI:
+
+```gdscript title="res://vfx/damage_vignette.gdshader"
+shader_type canvas_item;
+render_mode blend_mix, unshaded;
+
+uniform vec4 vignette_color : source_color = vec4(0.7, 0.05, 0.05, 1.0);
+uniform float intensity : hint_range(0.0, 2.0) = 0.0;
+uniform float inner_radius : hint_range(0.0, 1.0) = 0.3;
+uniform float outer_radius : hint_range(0.1, 1.5) = 0.95;
+uniform float pulse_frequency : hint_range(0.0, 8.0) = 0.0;
+
+void fragment() {
+    // Distance from center — UV is 0..1 across the full-screen rect
+    vec2 centered = UV - vec2(0.5);
+    float dist = length(centered) * 2.0;  // 0 at center, ~1.4 at corners
+
+    // Soft falloff from transparent interior to full-color edges
+    float vignette = smoothstep(inner_radius, outer_radius, dist);
+
+    // Optional pulse — adds a heartbeat-like throb when player is critical
+    float pulse = 1.0;
+    if (pulse_frequency > 0.0) {
+        pulse = 0.6 + 0.4 * (0.5 + 0.5 * sin(TIME * pulse_frequency * 6.2831));
+    }
+
+    float alpha = vignette * intensity * pulse;
+    COLOR = vec4(vignette_color.rgb, alpha);
+}
+```
+
+## What each uniform does
+
+<KeyPoints>
+  <KeyPoint title="intensity" accent="cyan">
+    The master gain. 0 = invisible, 1 = fully saturated at the corners, 2 = push into the center. **This is the uniform you animate.** Hit events set it high briefly; HP-below-20% raises a sustained baseline.
+  </KeyPoint>
+  <KeyPoint title="inner_radius + outer_radius" accent="magenta">
+    The **shape of the gradient**. Inner is where the tint begins (so the center stays clear); outer is where it's strongest. Tune these to decide how much of the screen gets colored vs how sharp the edge band is.
+  </KeyPoint>
+</KeyPoints>
+
+`pulse_frequency > 0` introduces a sine-wave throb, used for "critical HP" states. Keep it at 0 during normal play — a constantly-pulsing vignette is nauseating.
+
+## Driving it — three event patterns
+
+**Single hit** — ramp intensity to a peak, then decay over ~0.6s:
+
+```gdscript title="res://vfx/vignette_on_hit.gd"
+extends ColorRect
+
+@onready var _material: ShaderMaterial = material as ShaderMaterial
+
+func flash_damage() -> void:
+    var tween := create_tween()
+    tween.tween_method(_set_intensity, 0.0, 0.9, 0.08) \
+        .set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+    tween.tween_method(_set_intensity, 0.9, 0.0, 0.5) \
+        .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+func _set_intensity(v: float) -> void:
+    _material.set_shader_parameter("intensity", v)
+```
+
+Fast peak (80 ms), slower decay (500 ms). Reads as "I was hit."
+
+**Low-HP sustained** — set a baseline intensity when HP drops below a threshold and enable the pulse:
+
+```gdscript title="res://vfx/vignette_low_hp.gd"
+func set_health_fraction(frac: float) -> void:
+    # Baseline vignette intensity from 0.0 at full HP to 0.35 at critical
+    var baseline := clampf((0.3 - frac) / 0.3, 0.0, 0.35)
+    _material.set_shader_parameter("intensity", baseline)
+
+    # Enable pulse only below 15% HP
+    var pulse := 2.0 if frac < 0.15 else 0.0
+    _material.set_shader_parameter("pulse_frequency", pulse)
+```
+
+**Hit over baseline** — combine both: when the player already has a low-HP vignette *and* takes a hit, the flash is layered on top without resetting the baseline:
+
+```gdscript title="res://vfx/vignette_layered.gd"
+var _baseline := 0.0
+
+func on_damage() -> void:
+    var peak := _baseline + 0.6  # Flash rises above the current baseline
+    var tween := create_tween()
+    tween.tween_method(_set_intensity, _baseline, peak, 0.08)
+    tween.tween_method(_set_intensity, peak, _baseline, 0.5)
+```
+
+## Variations
+
+**Faction-colored vignette:** swap `vignette_color` based on the damage type. Red for physical, cyan for ice, yellow for lightning, purple for poison. Each damage source immediately signals its kind without needing a separate UI indicator.
+
+**Screen shake companion:** pair the vignette with [make-it-juicy](/guide/tips/make-it-juicy)'s screen shake. The two effects reinforce each other — shake signals *impact* and vignette signals *harm*. Together they make any damage event feel substantial.
+
+**Heal vignette (green, inward):** for healing effects, swap to a green tint with `intensity` briefly positive, plus a reverse radial (stronger in the center, weaker at the edges). The directionality flip separates "you were hit" from "you were healed."
+
+**Poison / status ailment (sustained + pulse):** a low but constant intensity (0.15) plus a slow pulse (`pulse_frequency = 1.5`) throughout the status duration. Reads as "the effect is still active."
+
+## Gotchas
+
+- **Don't put the vignette above UI.** The vignette should tint the game world *only* — if it covers your HP bar, the UI gets harder to read precisely when the player needs it most. Use `CanvasLayer` with a layer between world and UI, or a render-target approach for the vignette.
+- **Alpha blending matters for dark games.** A red vignette over a dark scene is barely visible; over a bright scene, it's overwhelming. Test at both extremes and tune `intensity` in reference to your game's worst-case brightness.
+- **Never leave `intensity` > 0 persistently without a reason.** A sustained damage vignette signals "you're always damaged," which desensitizes the player. Only use the baseline when HP is genuinely low; reset to 0 on heal.
+
+## Mental model
+
+A damage vignette is **pre-UI feedback**. It tells the player something bad happened *before* their eyes travel to the HP number. This is why it works so well — it hooks into the visual periphery, where the brain registers change faster than it reads text. Tune it conservatively: the vignette should be *felt*, not *stared at*. If players are noticing the shape of the gradient, you've overdone it.

@@ -1,0 +1,127 @@
+---
+title: "Heat haze"
+group: "Shader VFX"
+description: "Screen-space distortion in a radius. The shader behind deserts, lava, rocket exhaust, and invisible enemies."
+---
+
+<Lede>
+  Heat haze is **screen-space UV distortion** — sample the scene behind your sprite with noise-offset coordinates. The world *warps* inside the sprite's bounds, reading as air shimmer from heat. The shader is short, but it unlocks a family of effects: lava pools, hot vents, jet exhaust, teleport distortions, even *invisible enemies* rendered only by their silhouette's distortion.
+</Lede>
+
+## The shader
+
+Heat haze requires `SCREEN_TEXTURE` — the post-rasterization scene behind the current sprite. This means the shader reads from the framebuffer, which has implications for performance and render-order:
+
+```gdscript title="res://vfx/heat_haze.gdshader"
+shader_type canvas_item;
+render_mode blend_mix;
+
+uniform float distortion_amount : hint_range(0.0, 0.05) = 0.012;
+uniform float noise_scale : hint_range(1.0, 30.0) = 6.0;
+uniform float scroll_speed : hint_range(0.0, 3.0) = 0.8;
+uniform float edge_fade : hint_range(0.0, 0.5) = 0.18;
+
+float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float value_noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    float a = hash(i);
+    float b = hash(i + vec2(1.0, 0.0));
+    float c = hash(i + vec2(0.0, 1.0));
+    float d = hash(i + vec2(1.0, 1.0));
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+void fragment() {
+    // Sample two noise fields scrolling in different directions
+    float nx = value_noise(UV * noise_scale + vec2(TIME * scroll_speed, 0.0));
+    float ny = value_noise(UV * noise_scale + vec2(0.0, TIME * scroll_speed * -0.6) + vec2(17.0));
+
+    vec2 offset = vec2(nx - 0.5, ny - 0.5) * distortion_amount;
+
+    // Fade the distortion at the sprite's edges so it doesn't have a hard boundary
+    float edge_mask = smoothstep(0.0, edge_fade, UV.x)
+                    * smoothstep(0.0, edge_fade, UV.y)
+                    * smoothstep(1.0, 1.0 - edge_fade, UV.x)
+                    * smoothstep(1.0, 1.0 - edge_fade, UV.y);
+
+    offset *= edge_mask;
+
+    // Sample the screen behind this sprite, with the noise offset
+    vec3 distorted = textureLod(SCREEN_TEXTURE, SCREEN_UV + offset, 0.0).rgb;
+
+    COLOR = vec4(distorted, 1.0);
+}
+```
+
+## What each uniform does
+
+<KeyPoints>
+  <KeyPoint title="distortion_amount" accent="cyan">
+    How far the shader pushes each pixel from its true position. Keep it small (0.005–0.02). Too much and the world looks underwater, not hot.
+  </KeyPoint>
+  <KeyPoint title="noise_scale + scroll_speed" accent="magenta">
+    Together they decide the shimmer's *character*. High `noise_scale` + slow `scroll_speed` = fine shimmer. Low `noise_scale` + fast `scroll_speed` = dramatic heat plume. Match to what you're rendering.
+  </KeyPoint>
+</KeyPoints>
+
+The `edge_fade` uniform is quality-of-life — without it, the distortion has a hard rectangular boundary at the sprite's edge, which reads as an obvious "broken quad." Fading to zero around the edges makes the effect blend invisibly.
+
+## Where to put the heat haze sprite
+
+The shader is applied to a `Sprite2D` or `ColorRect` **placed in front of** the things you want distorted. Since it reads `SCREEN_TEXTURE`, it captures everything drawn *before* the node. Render order matters:
+
+- Place the heat haze node on a `CanvasLayer` above the world but below the UI.
+- Or use a `Node2D` with a higher y-sort value / later tree position than the background it distorts.
+
+<Callout variant="warn">
+  **`SCREEN_TEXTURE` forces a screen copy.** Every time a shader reads `SCREEN_TEXTURE`, Godot copies the framebuffer to a separate texture before the shader runs. This is an extra ~1-2ms on a 1080p frame. One or two heat-haze zones is fine; a dozen is a problem. If you need many, bake them into a single mesh with a shared heat-haze material.
+</Callout>
+
+## Driving intensity
+
+Heat haze is typically *always on* for environmental effects (lava, desert) and *gated* for effects like jet exhaust (fades when the engine is off). Animate `distortion_amount`:
+
+```gdscript title="res://vfx/rocket_heat_haze.gd"
+extends Sprite2D
+
+@onready var _material: ShaderMaterial = material as ShaderMaterial
+var _active := false
+
+func start_thrust() -> void:
+    _active = true
+    var tween := create_tween()
+    tween.tween_method(_set_distortion, 0.0, 0.02, 0.2)
+
+func stop_thrust() -> void:
+    _active = false
+    var tween := create_tween()
+    tween.tween_method(_set_distortion, 0.02, 0.0, 0.6)
+
+func _set_distortion(v: float) -> void:
+    _material.set_shader_parameter("distortion_amount", v)
+```
+
+## Variations
+
+**Invisible enemy** (predator cloak): crank `distortion_amount` to 0.03+ and remove the edge fade. The shader now distorts the background in exactly the sprite's silhouette — visible only by the distortion it causes, which is the whole point of "invisible enemy" effects.
+
+**Teleport portal:** add a radial component to the distortion so pixels warp *outward* from the portal center. Pairs well with a shield-bubble rim shader layered on top.
+
+**Underwater (full-screen):** apply the shader to a full-screen `ColorRect` with `distortion_amount = 0.005` and slower scroll. Now the entire scene wobbles gently — reads as "player is submerged."
+
+**Blast wave:** animate `distortion_amount` from 0.05 → 0 over 0.6 seconds. A brief intense distortion that settles — reads as the shockwave of an explosion crossing the screen.
+
+## Gotchas
+
+- **Heat haze interacts with post-processing.** If your scene has bloom, tone mapping, or anti-aliasing, the `SCREEN_TEXTURE` copy happens after those effects. That's usually fine, but if you see visual seams at the distortion's edge during TAA, disable TAA or use a different distortion mask.
+- **Mobile GPU perf.** `SCREEN_TEXTURE` sampling is expensive on mobile. Budget heat haze as ~2 ms per zone on mid-range phones; more than 2-3 visible zones simultaneously is a concern.
+- **Vertex-stage equivalents don't exist for this.** Heat haze requires per-pixel distortion, which is inherently a fragment-shader operation. Don't try to optimize it to the vertex stage — that's a different effect entirely.
+
+## Mental model
+
+Heat haze is **reading the screen back with noise-offset coordinates**. Everything interesting — the scale of the shimmer, the speed, the intensity, where it applies — is variation on the noise field and its amplitude. You're not *drawing* anything; you're re-sampling what was drawn already. That's both the power and the cost: you can distort anything behind the shader, but every pixel of distortion costs a framebuffer read.

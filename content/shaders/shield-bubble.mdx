@@ -1,0 +1,138 @@
+---
+title: "Shield bubble"
+group: "Shader VFX"
+description: "Fresnel rim + impact ripple. The shader that says 'this character is protected' in one glance."
+---
+
+<Lede>
+  A shield bubble has two layers: a **Fresnel rim** that glows strongest at the edges (where the viewing angle is most oblique), and an **impact ripple** that pulses outward from wherever the shield was hit. Together they produce the classic translucent-force-field look that reads as "protected" without blocking the character behind it.
+</Lede>
+
+## The shader (2D version)
+
+For 2D games, use a `canvas_item` shader on a `Sprite2D` that covers the shielded area:
+
+```gdscript title="res://vfx/shield_bubble_2d.gdshader"
+shader_type canvas_item;
+
+uniform vec4 shield_color : source_color = vec4(0.4, 0.9, 1.0, 1.0);
+uniform float rim_width : hint_range(0.0, 0.5) = 0.15;
+uniform float rim_strength : hint_range(0.0, 4.0) = 2.2;
+uniform float scroll_speed : hint_range(0.0, 2.0) = 0.4;
+
+// Impact parameters — driven from GDScript on hit
+uniform vec2 impact_uv = vec2(0.5);
+uniform float impact_time : hint_range(0.0, 2.0) = 0.0;  // seconds since impact
+uniform float impact_radius : hint_range(0.0, 2.0) = 0.8;
+
+float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+void fragment() {
+    // Distance from center — used for the rim glow
+    vec2 centered = UV - vec2(0.5);
+    float dist = length(centered) * 2.0;  // 0 at center, 1 at edge
+
+    // Fresnel-like rim: brighter at the edge
+    float rim = smoothstep(1.0 - rim_width, 1.0, dist);
+    rim = pow(rim, 2.0);
+
+    // Scrolling hex-like noise so the shield looks "energetic"
+    float scroll = hash(floor(UV * 32.0 + TIME * scroll_speed));
+    float energy = 0.6 + 0.4 * scroll;
+
+    // Impact ripple: expanding ring from impact_uv
+    float impact_dist = distance(UV, impact_uv);
+    float ripple_radius = impact_time * impact_radius;
+    float ripple_band = smoothstep(0.05, 0.0, abs(impact_dist - ripple_radius));
+    float ripple_fade = smoothstep(2.0, 0.0, impact_time);
+    float ripple = ripple_band * ripple_fade * 2.5;
+
+    // Base fill: faint inside, bright at the rim, plus impact ring
+    float intensity = rim * rim_strength * energy + ripple;
+
+    // Discard the interior so the character behind is fully visible
+    if (dist > 1.0) discard;
+
+    COLOR = vec4(shield_color.rgb * intensity, shield_color.a * intensity);
+}
+```
+
+The Fresnel rim + scrolling noise + impact ripple layer cleanly on top of one another.
+
+## How each layer reads
+
+<KeyPoints>
+  <KeyPoint title="Rim glow" accent="cyan">
+    The shader's baseline — a ring of brightness near the outer edge. `rim_width` controls how thick the ring is; `rim_strength` controls how bright. This is what sells "force field" even at rest.
+  </KeyPoint>
+  <KeyPoint title="Impact ripple" accent="magenta">
+    A concentric wave expanding from `impact_uv` over `impact_time` seconds. Triggered every time the shield takes damage. Makes the shield feel *reactive* rather than ambient.
+  </KeyPoint>
+</KeyPoints>
+
+The scrolling noise in the middle is the subtle third layer — it keeps the shield from reading as a flat painted circle.
+
+## Triggering an impact
+
+The shader has no built-in timer; drive `impact_time` from GDScript:
+
+```gdscript title="res://vfx/shield_bubble.gd"
+extends Sprite2D
+
+@onready var _material: ShaderMaterial = material as ShaderMaterial
+
+func hit_shield(local_hit_position: Vector2) -> void:
+    # Convert hit position to UV space (0..1 across the sprite)
+    var uv := Vector2(
+        (local_hit_position.x + size.x * 0.5) / size.x,
+        (local_hit_position.y + size.y * 0.5) / size.y
+    )
+    _material.set_shader_parameter("impact_uv", uv)
+
+    # Ramp impact_time from 0 over 1.2 seconds, then stop
+    var tween := create_tween()
+    _material.set_shader_parameter("impact_time", 0.0)
+    tween.tween_method(_set_impact_time, 0.0, 1.2, 1.2)
+
+func _set_impact_time(t: float) -> void:
+    _material.set_shader_parameter("impact_time", t)
+```
+
+The ripple band (`smoothstep(0.05, 0.0, abs(impact_dist - ripple_radius))`) only lights up pixels close to the current ring radius, producing a thin propagating wave rather than a filled disk.
+
+## Variations
+
+**Damaged shield (low health):** animate `rim_strength` down and `scroll_speed` up as shield HP drops. At 30% HP the rim is dim and the noise is fast — reads as "unstable."
+
+**Per-faction color:** set `shield_color` to faction-specific hues — cyan for the player, red for enemies, gold for bosses. Same shader, different meaning.
+
+**Full opaque shield (magical barrier):** remove the `discard` on the interior and set `shield_color.a` higher. The shield fully occludes what's behind, which reads as "impenetrable" rather than "deflecting." Works great for story-mandatory barriers.
+
+**3D version:** convert to `spatial` shader on a sphere mesh. Use the dot product of normal and view direction for the Fresnel instead of the 2D distance calculation:
+
+```glsl title="res://vfx/shield_bubble_3d.gdshader"
+shader_type spatial;
+render_mode unshaded, blend_add, cull_back, depth_draw_never;
+
+uniform vec4 shield_color : source_color = vec4(0.4, 0.9, 1.0, 1.0);
+uniform float rim_power : hint_range(0.5, 8.0) = 2.5;
+
+void fragment() {
+    // View-dependent Fresnel — rim bright at glancing angles
+    float fresnel = pow(1.0 - dot(NORMAL, VIEW), rim_power);
+    ALBEDO = shield_color.rgb * fresnel;
+    ALPHA = fresnel * shield_color.a;
+}
+```
+
+## Gotchas
+
+- **The base sprite shape matters.** This 2D shader assumes a circular sprite (UV space is a square but the rim math uses `length(UV - 0.5)`, which is a circular distance). For non-circular shields, use `step(0.5, distance-to-boundary)` or author the shape via a mask texture.
+- **`depth_draw_never` in 3D** — without it, the shield writes into the depth buffer and hides characters behind it. Always disable depth write for translucent shield shaders.
+- **Impact UVs need sanity clamping.** `impact_uv` outside `(0..1)` makes the ripple originate off-screen, which can look broken. Clamp on the GDScript side or add `clamp(impact_uv, 0.0, 1.0)` in the shader.
+
+## Mental model
+
+A shield bubble is **three semi-transparent layers**: the rim (glows at edges), the energy noise (constant micro-motion), and the impact ripple (triggered reaction). Any one alone is boring; all three together read as the video-game force field everyone's been seeing since the 90s. The trick to making it feel *yours* is swapping the rim color, the noise pattern, and the ripple speed to match your game's faction palette.

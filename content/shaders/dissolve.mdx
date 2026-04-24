@@ -1,0 +1,145 @@
+---
+title: "Dissolve"
+group: "Shader VFX"
+description: "The enemy burns away. The door dematerializes. The power-up fades through a noise field. All the same shader."
+---
+
+import { DissolveShaderDemo } from "@/components/shaders/DissolveShaderDemo";
+
+<Lede>
+  A dissolve replaces a sprite's pixels with *nothing*, one noise-thresholded chunk at a time. It's the effect behind **enemy defeat animations**, **magical vanishing**, **door-opening energy fields**, and a dozen other "fade but interesting" moments. The shader is a dozen lines; the look is far more dramatic than the code suggests.
+</Lede>
+
+<DemoFrame label="DISSOLVE">
+  <DissolveShaderDemo />
+</DemoFrame>
+
+Drag `dissolve_progress` from 0 to 1 to watch the sprite fade out through the noise field. `noise_scale` controls how chunky the dissolve is. `edge_thickness` and `edge_brightness` give the burning ember look — the brighter and thicker the edge, the more "combusting" it reads; thin and dim reads as "phasing."
+
+## The shader
+
+```gdscript title="res://vfx/dissolve.gdshader"
+shader_type canvas_item;
+
+uniform float dissolve_progress : hint_range(0.0, 1.0) = 0.0;
+uniform float noise_scale : hint_range(1.0, 30.0) = 8.0;
+uniform float edge_thickness : hint_range(0.0, 0.3) = 0.06;
+uniform vec4 edge_color : source_color = vec4(0.13, 0.83, 0.93, 1.0);
+uniform float edge_brightness : hint_range(0.0, 5.0) = 2.4;
+
+// Cheap hash-based 2D noise — no texture required.
+float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float value_noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    float a = hash(i);
+    float b = hash(i + vec2(1.0, 0.0));
+    float c = hash(i + vec2(0.0, 1.0));
+    float d = hash(i + vec2(1.0, 1.0));
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm(vec2 p) {
+    float f = 0.0;
+    float amp = 0.55;
+    for (int i = 0; i < 4; i++) {
+        f += amp * value_noise(p);
+        p *= 2.05;
+        amp *= 0.5;
+    }
+    return f;
+}
+
+void fragment() {
+    vec4 source = texture(TEXTURE, UV);
+    if (source.a < 0.02) { discard; }
+
+    float noise = fbm(UV * noise_scale);
+
+    // Below the cutoff — already dissolved
+    if (noise < dissolve_progress) {
+        discard;
+    }
+
+    // In the edge band — render the hot edge color
+    if (noise < dissolve_progress + edge_thickness) {
+        COLOR = vec4(edge_color.rgb * edge_brightness, source.a);
+        return;
+    }
+
+    // Past the edge — normal sprite
+    COLOR = source;
+}
+```
+
+## The three controls that matter
+
+<KeyPoints>
+  <KeyPoint title="dissolve_progress" accent="cyan">
+    The **threshold** — pixels with noise below this value get discarded. Animate from 0 to 1 for a full vanish; 1 to 0 for a materialization.
+  </KeyPoint>
+  <KeyPoint title="noise_scale" accent="magenta">
+    How **chunky** the dissolve is. Low values (2-4) give big blobby regions, high values (12-24) give a fine-grained digital dissolve. Pick to match the fiction.
+  </KeyPoint>
+</KeyPoints>
+
+The third: **`edge_thickness + edge_brightness`** — together they make the burning edge. Zero thickness and the dissolve is "silent" (just pixels disappearing). High brightness and it reads as combustion; low brightness and it reads as a subtle ambient highlight.
+
+## Driving it — full vanish animation
+
+```gdscript title="res://vfx/dissolve_out.gd"
+extends Sprite2D
+
+@onready var _material: ShaderMaterial = material as ShaderMaterial
+
+func vanish(duration: float = 1.0) -> void:
+    _material.set_shader_parameter("dissolve_progress", 0.0)
+    var tween := create_tween()
+    tween.tween_method(_set_progress, 0.0, 1.0, duration) \
+        .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+    tween.tween_callback(queue_free)
+
+func _set_progress(v: float) -> void:
+    _material.set_shader_parameter("dissolve_progress", v)
+```
+
+`EASE_IN` on the progress makes the dissolve accelerate toward the end — the final chunks go faster than the first, which reads as a more satisfying "swallow."
+
+## Variations
+
+**Texture-driven noise** (cleaner, editor-controllable): swap the `fbm()` call for a sampled noise texture. Gives you art direction over the dissolve pattern (directional streaks, cellular clusters, hexagons):
+
+```glsl title="res://vfx/dissolve_tex.gdshader"
+uniform sampler2D noise_texture : filter_linear, repeat_enable;
+
+void fragment() {
+    vec4 source = texture(TEXTURE, UV);
+    if (source.a < 0.02) { discard; }
+    float noise = texture(noise_texture, UV).r;
+    // ... same threshold logic ...
+}
+```
+
+**Directional reveal** (vertical wipe with noise): bias the threshold by the UV's Y coordinate so the dissolve sweeps from bottom to top:
+
+```glsl title="res://vfx/dissolve_vertical.gdshader"
+float noise = fbm(UV * noise_scale);
+float biased = noise + UV.y * 0.5;  // Top of sprite dissolves earlier
+if (biased < dissolve_progress + 0.5) { discard; }
+```
+
+**Materialization** (reverse): tween `dissolve_progress` from 1 → 0 instead of 0 → 1. Pair with a slight `edge_brightness` pulse so the edge "crackles" as the sprite appears. Use for spawning effects, resurrection, dramatic entrances.
+
+## Gotchas
+
+- **`discard` is fine for 2D but careful in 3D.** `discard` in a `canvas_item` shader skips the pixel. In a `spatial` shader, it can interact poorly with depth-write and transparency sorting. Use `ALPHA = 0.0` instead for 3D dissolve effects.
+- **The edge color is an HDR value.** `edge_brightness > 1.0` gives values above white, which means the effect **glows through bloom** if your scene has `WorldEnvironment.glow_enabled`. That's usually what you want — but if you're not using bloom, reduce `edge_brightness` or the effect looks like it's trying to be bloom without the payoff.
+- **Noise is deterministic per-UV.** Two identical sprites with this shader dissolve in exactly the same pattern. For variation, pass a `random_seed` uniform and offset UV by it.
+
+## Mental model
+
+Dissolve is **a threshold test against noise**. Under the threshold, the pixel is gone; right at the threshold, it's the edge; above, it's the sprite. Almost every variation you'll ever want — directional, texture-driven, animated edges, materialization-in-reverse — is a rearrangement of those three regions. Once you have this shader in your project, you'll reach for it far more than you'd expect.
