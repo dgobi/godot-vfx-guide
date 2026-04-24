@@ -1,40 +1,12 @@
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { findNavEntry } from "@/lib/navigation";
+import { discoverMdxSlugs } from "@/lib/mdx-discovery";
 import { PageNav } from "@/components/layout/PageNav";
 import "@/components/mdx/prose.css";
 import styles from "./page.module.css";
 
 export const dynamicParams = false;
-
-/**
- * Walk content/ for .mdx files and return their slugs (relative path,
- * minus the extension). Only existing files are prerendered — slugs
- * declared in _navigation.ts but not yet written stay 404 until they
- * land, which keeps HMR workers from re-trying failing dynamic imports
- * on every save.
- */
-function discoverMdxSlugs(): string[] {
-  const root = join(process.cwd(), "content");
-  const out: string[] = [];
-  walk(root, "");
-  return out;
-
-  function walk(dir: string, relBase: string): void {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name.startsWith("_") || entry.name.startsWith(".")) continue;
-      const full = join(dir, entry.name);
-      const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        walk(full, rel);
-      } else if (entry.isFile() && rel.endsWith(".mdx")) {
-        out.push(rel.replace(/\.mdx$/, ""));
-      }
-    }
-  }
-}
 
 export function generateStaticParams() {
   return discoverMdxSlugs().map((slug) => ({ slug: slug.split("/") }));

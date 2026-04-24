@@ -51,9 +51,12 @@ export default function RootLayout({
       className={`${instrumentSerif.variable} ${geist.variable} ${geistMono.variable}`}
     >
       <body>
+        <a href="#main" className="skip-link">
+          Skip to content
+        </a>
         <div className="relative z-[1] grid min-h-screen grid-cols-[var(--sidebar-w)_1fr] max-[960px]:grid-cols-1">
           <Sidebar />
-          <main>{children}</main>
+          <main id="main">{children}</main>
         </div>
       </body>
     </html>
