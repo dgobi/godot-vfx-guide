@@ -1,0 +1,126 @@
+.hero {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 120px var(--content-pad) 120px;
+}
+
+.crumb {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  margin-bottom: 22px;
+  font-family: var(--font-mono);
+}
+
+.title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 88px;
+  line-height: 0.96;
+  letter-spacing: -0.025em;
+  color: var(--text);
+  margin-bottom: 22px;
+}
+
+.title em {
+  font-style: italic;
+  color: var(--cyan);
+}
+
+.titleAlt {
+  color: var(--magenta) !important;
+}
+
+.titleBars {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 44px;
+}
+
+.titleBars span {
+  height: 3px;
+  border-radius: 2px;
+}
+
+.titleBars span:nth-child(1) {
+  width: 56px;
+  background: var(--cyan);
+}
+
+.titleBars span:nth-child(2) {
+  width: 22px;
+  background: var(--magenta);
+}
+
+.titleBars span:nth-child(3) {
+  width: 8px;
+  background: var(--lime);
+}
+
+.lede {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 24px;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  max-width: 58ch;
+  margin-bottom: 60px;
+}
+
+.lede em {
+  font-style: italic;
+  color: var(--cyan);
+  font-size: 1em;
+}
+
+.scaffoldNote {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--cyan-soft);
+  border: 1px solid var(--cyan-line);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+
+.pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.6);
+  animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(34, 211, 238, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(34, 211, 238, 0);
+  }
+}
+
+@media (max-width: 960px) {
+  .hero {
+    padding: 60px 28px 80px;
+  }
+  .title {
+    font-size: 52px;
+  }
+  .lede {
+    font-size: 20px;
+  }
+}

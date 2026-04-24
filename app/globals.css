@@ -1,26 +1,189 @@
 @import "tailwindcss";
 
+/* ============================================================
+   DESIGN TOKENS — Godot VFX Field Guide
+   Electric cyan + hot magenta on violet-black.
+   Do not change without updating the brief.
+   ============================================================ */
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* Surfaces — deeper than the UI guide, violet undertone */
+  --bg: #07080f;
+  --bg-deep: #030308;
+  --surface: #0f1018;
+  --surface-raised: #171922;
+  --surface-hover: #1c1f2b;
+
+  /* Borders */
+  --border: #1c1f2e;
+  --border-strong: #2a2e42;
+  --border-accent: #3a3f58;
+
+  /* Text */
+  --text: #eaecf5;
+  --text-muted: #8b8fa6;
+  --text-dim: #555971;
+  --text-fade: #363a52;
+
+  /* PRIMARY: electric cyan */
+  --cyan: #22d3ee;
+  --cyan-soft: rgba(34, 211, 238, 0.13);
+  --cyan-line: rgba(34, 211, 238, 0.38);
+  --cyan-glow: rgba(34, 211, 238, 0.5);
+
+  /* SECONDARY: hot magenta */
+  --magenta: #e879f9;
+  --magenta-soft: rgba(232, 121, 249, 0.13);
+  --magenta-line: rgba(232, 121, 249, 0.35);
+
+  /* TERTIARY: pale lime (tip callouts) */
+  --lime: #bef264;
+  --lime-soft: rgba(190, 242, 100, 0.1);
+
+  /* Code syntax palette */
+  --violet: #c4b5fd;
+  --sky: #7dd3fc;
+  --green: #86efac;
+  --pink: #fda4af;
+  --amber: #fcd34d;
+
+  /* Layout */
+  --sidebar-w: 276px;
+  --content-max: 800px;
+  --content-pad: 56px;
 }
 
+/* Make tokens available to Tailwind utilities (bg-cyan, text-magenta, etc.) */
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-bg: var(--bg);
+  --color-bg-deep: var(--bg-deep);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-hover: var(--surface-hover);
+
+  --color-border-soft: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-border-accent: var(--border-accent);
+
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-text-dim: var(--text-dim);
+  --color-text-fade: var(--text-fade);
+
+  --color-cyan: var(--cyan);
+  --color-magenta: var(--magenta);
+  --color-lime: var(--lime);
+
+  --color-violet: var(--violet);
+  --color-sky: var(--sky);
+  --color-green: var(--green);
+  --color-pink: var(--pink);
+  --color-amber: var(--amber);
+
+  --font-display: var(--font-display);
+  --font-body: var(--font-body);
+  --font-mono: var(--font-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* ============================================================
+   BASE
+   ============================================================ */
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
 }
 
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body), system-ui, sans-serif;
+  font-weight: 400;
+  font-size: 15.5px;
+  line-height: 1.62;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.008em;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+::selection {
+  background: var(--cyan-soft);
+  color: var(--cyan);
+}
+
+/* ============================================================
+   ATMOSPHERE — grain overlay + radial bloom
+   Both are fixed, pointer-events-none, sit above and below
+   content respectively.
+   ============================================================ */
+
+/* Grain — 4% opacity fractal noise, overlay blend */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1000;
+  opacity: 0.04;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Bloom — cyan → magenta radial, top-right corner */
+body::after {
+  content: "";
+  position: fixed;
+  top: -30vh;
+  right: -20vw;
+  width: 90vw;
+  height: 90vh;
+  background: radial-gradient(
+    circle at center,
+    rgba(34, 211, 238, 0.035) 0%,
+    rgba(232, 121, 249, 0.02) 40%,
+    transparent 70%
+  );
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ============================================================
+   SCROLLBAR (webkit)
+   ============================================================ */
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 3px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--border-accent);
+}
+
+/* ============================================================
+   REDUCED MOTION — VFX demos pause, tweens complete instantly
+   ============================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }

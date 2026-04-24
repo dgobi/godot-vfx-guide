@@ -1,0 +1,150 @@
+/* ============================================================
+   SIDEBAR — sticky, 276px, violet-black gradient.
+   Brand mark uses a cyan→magenta gradient with inner highlight.
+   Matches prototype pixel-for-pixel.
+   ============================================================ */
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  border-right: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
+  padding: 28px 20px 24px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ===== BRAND ===== */
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 32px;
+  padding: 0 4px;
+  cursor: pointer;
+}
+
+.brandMark {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background:
+    radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.25), transparent 55%),
+    linear-gradient(135deg, var(--cyan) 0%, var(--magenta) 100%);
+  display: grid;
+  place-items: center;
+  box-shadow:
+    0 4px 14px rgba(34, 211, 238, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  flex-shrink: 0;
+}
+
+.brandMark svg {
+  width: 18px;
+  height: 18px;
+  stroke: #0a0612;
+  stroke-width: 2.4;
+  fill: none;
+}
+
+.brandName {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 17px;
+  letter-spacing: -0.01em;
+  line-height: 1.12;
+  color: var(--text);
+}
+
+.brandName em {
+  font-style: italic;
+  color: var(--cyan);
+}
+
+/* ===== NAV ===== */
+
+.nav {
+  display: block;
+}
+
+.group {
+  margin-bottom: 18px;
+}
+
+.groupLabel {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  padding: 0 10px;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+}
+
+.groupLabel::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--border) 0%, transparent 100%);
+}
+
+.item {
+  display: block;
+  padding: 6.5px 10px;
+  font-size: 13.2px;
+  color: var(--text-muted);
+  border-radius: 6px;
+  border-left: 2px solid transparent;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+  margin-left: 2px;
+}
+
+.item:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.itemActive {
+  color: var(--cyan);
+  background: var(--cyan-soft);
+  border-left-color: var(--cyan);
+}
+
+.itemActive:hover {
+  color: var(--cyan);
+  background: var(--cyan-soft);
+}
+
+/* ===== FOOTER ===== */
+
+.foot {
+  margin-top: auto;
+  padding: 20px 10px 0;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-dim);
+  line-height: 1.55;
+  font-family: var(--font-mono);
+  letter-spacing: -0.01em;
+}
+
+.foot strong {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+/* ===== RESPONSIVE ===== */
+
+@media (max-width: 960px) {
+  .sidebar {
+    display: none;
+  }
+}
