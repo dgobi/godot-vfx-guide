@@ -4,9 +4,17 @@ group: "Shader VFX"
 description: "Fresnel rim + impact ripple. The shader that says 'this character is protected' in one glance."
 ---
 
+import { ShieldBubbleDemo } from "@/components/shaders/ShieldBubbleDemo";
+
 <Lede>
   A shield bubble has two layers: a **Fresnel rim** that glows strongest at the edges (where the viewing angle is most oblique), and an **impact ripple** that pulses outward from wherever the shield was hit. Together they produce the classic translucent-force-field look that reads as "protected" without blocking the character behind it.
 </Lede>
+
+<DemoFrame label="SHIELD BUBBLE">
+  <ShieldBubbleDemo />
+</DemoFrame>
+
+Click the canvas to trigger an impact ripple at that position — the ring expands outward and fades, just like the Godot shader's `impact_uv` + `impact_time` uniforms would.
 
 ## The shader (2D version)
 

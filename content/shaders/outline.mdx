@@ -4,9 +4,15 @@ group: "Shader VFX"
 description: "A 1-pixel border around anything. The shader that makes pickups selectable and enemies targetable without adding geometry."
 ---
 
+import { OutlineDemo } from "@/components/shaders/OutlineDemo";
+
 <Lede>
   An outline shader draws a **1 or 2 pixel border around the opaque parts of a sprite** — no extra geometry, no second sprite, just a fragment shader that samples neighbors. It's the shader behind *targeted enemy indicators*, *selectable pickup highlights*, and *stylized character silhouettes*. 4-tap variants are cheap; 8-tap variants look better on curves.
 </Lede>
+
+<DemoFrame label="OUTLINE">
+  <OutlineDemo />
+</DemoFrame>
 
 ## The shader
 

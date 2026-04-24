@@ -1,0 +1,96 @@
+---
+title: "Migrating CPU → GPU"
+group: "CPUParticles"
+description: "The editor has a one-click conversion, but a few parameters don't map cleanly. Here's what to watch for."
+---
+
+<Lede>
+  Godot 4's editor ships a **one-click conversion** from `CPUParticles2D` to `GPUParticles2D` (and the 3D equivalents). It handles 90% of parameters correctly. The remaining 10% — curves, gradients, acceleration units — needs a second pass. This page is that checklist.
+</Lede>
+
+## The one-click conversion
+
+The fastest path:
+
+1. In the scene tree, select any `CPUParticles2D` node.
+2. Right-click → **"Convert to GPUParticles2D"** (equivalent options exist for `CPUParticles3D` → `GPUParticles3D`).
+3. Godot creates a new `GPUParticles2D` node, extracts an equivalent `ParticleProcessMaterial`, copies over the node-level properties (`amount`, `lifetime`, `one_shot`, `texture`, etc.), and replaces the old node.
+
+Most parameters translate perfectly. The exceptions are catalogued below.
+
+## The 1:1 parameters
+
+These transfer with zero re-authoring needed:
+
+- `amount`, `lifetime`, `one_shot`, `explosiveness`, `preprocess`, `speed_scale`, `local_coords`, `fixed_fps`, `fract_delta`
+- `emission_shape`, `emission_sphere_radius`, `emission_box_extents`, `emission_ring_radius`, `emission_ring_inner_radius`, `emission_ring_axis`
+- `direction`, `spread`, `initial_velocity_min`, `initial_velocity_max`
+- `gravity` (CPUParticles uses `Vector2` in 2D; GPU uses `Vector3` with Z=0 — editor handles this)
+- `angular_velocity_min`, `angular_velocity_max`
+- `orbit_velocity_min`, `orbit_velocity_max` (3D only)
+- `linear_accel_min`, `linear_accel_max`, `radial_accel_min`, `radial_accel_max`, `tangential_accel_min`, `tangential_accel_max`
+- `damping_min`, `damping_max`
+- `initial_color`, `hue_variation_min`, `hue_variation_max`
+
+If your effect only uses the above, the converted result visually matches the original.
+
+## The re-authoring parameters
+
+These *don't* translate cleanly — expect to tune them after conversion.
+
+<KeyPoints>
+  <KeyPoint title="scale_amount_curve → scale_curve" accent="cyan">
+    CPU's `scale_amount_curve` is a `Curve` resource sampling 0..1. GPU's `scale_curve` is the same type — the **reference transfers** but the semantics sometimes differ slightly because GPU can multiply with `scale_min`/`scale_max` differently. Verify visually after conversion.
+  </KeyPoint>
+  <KeyPoint title="color_ramp → color_ramp" accent="magenta">
+    The `Gradient` resource transfers, but GPU bakes the gradient into a texture while CPU samples it per particle per frame. For gradients with sharp transitions, GPU may produce visible banding unless the gradient has enough interpolation points. If colors look wrong after conversion, add intermediate stops.
+  </KeyPoint>
+</KeyPoints>
+
+Two more:
+
+- **`damping` behavior** — CPU always uses "linear friction" style damping (velocity decreases by a fixed amount). GPU exposes `damping_as_friction` (added in 4.2) that, when true, uses a multiplier instead. The converter defaults this to `false`, preserving CPU behavior, but friction-style damping often feels more natural — [try both](/guide/gpu-particles-2d/process-material) and pick whichever reads better.
+- **Acceleration units drift** — for `linear_accel` / `radial_accel` / `tangential_accel`, CPU and GPU sometimes interpret magnitudes differently by ~10-20% because of internal timestep differences. If particles feel off after conversion, multiply the accel values by 1.1-1.2 as a first adjustment.
+
+## Features that GPU adds
+
+Things the CPU version simply didn't have, which you can now use:
+
+- **Sub-emitters** — particles spawning children at death, collision, or start. See [Sub-emitters](/guide/gpu-particles-2d/sub-emitters).
+- **Attractors** — scene-tree nodes that bend particles. See [Attractors](/guide/gpu-particles-2d/attractors).
+- **Trails** — quad-strip ribbons behind each particle. See [Trails in 2D](/guide/gpu-particles-2d/trails).
+- **Particle shaders** — custom GLSL for per-particle motion. See [Particle shaders](/guide/gpu-particles-3d/particle-shaders).
+- **`amount_ratio`** (4.2+) — runtime amount scaling without rebuild. See [process-material](/guide/gpu-particles-2d/process-material).
+- **`interp_to_end`** (4.2+) — accelerates late-life interpolation for committed end states.
+
+Migration is the gateway to all of these.
+
+## Verifying the conversion visually
+
+<Callout variant="tip">
+  **Tweak `amount_ratio` to temporarily reduce live count while you verify visuals match.** Set `amount_ratio = 0.2` on the new GPU emitter — five times fewer particles makes individual behavior easy to scrutinize. Once the per-particle motion matches the original, restore `amount_ratio = 1.0`.
+</Callout>
+
+Step-by-step verification:
+
+1. Keep the original `CPUParticles2D` in the scene, disabled but preserved as a reference (`emitting = false`, `visible = false`).
+2. Place the new `GPUParticles2D` beside it.
+3. Temporarily set both to `one_shot = true` with matching `preprocess`. Take screenshots of each at the same preprocess time.
+4. Compare the screenshots — particles should be at similar positions with similar colors.
+5. Major differences usually indicate: a shape-specific property wasn't copied, a curve needs re-authoring, or an accel value is off by the ~10-20% noted above.
+
+## Gotchas
+
+- **Texture assignment is on the node, not the process material.** Don't try to set a texture in `ProcessMaterial`; it's a node-level property. Easy to miss if you're used to setting everything in the resource.
+- **Converting a scene with multiple emitters.** Convert them one at a time, not in bulk. You need to visually verify each conversion independently.
+- **Animation references.** If an `AnimationPlayer` animates `CPUParticles2D.emitting` or other properties, the animation won't automatically retarget after conversion. Re-wire any animation tracks that reference the old node.
+
+## When *not* to convert
+
+If the CPU version is working and you're not going to take advantage of any of GPU's exclusive features, conversion is optional. The compat lifetime of `CPUParticles` is open-ended — the engine team has promised not to remove it. A working effect doesn't need to be migrated for its own sake.
+
+Convert when: you need trails, sub-emitters, attractors, or particle shaders for that specific effect, or when the CPU cost is biting your frame rate.
+
+## Mental model
+
+The conversion is a **lossy transform from a simpler API to a richer one**. Most of the work is done for you; the remaining work is making sure the richer API's richer defaults don't produce a different-looking result. Once converted, you're in GPU-land and the whole rest of this guide's particle section applies — trails, attractors, shaders, and 4.2+ features are all now on the table.

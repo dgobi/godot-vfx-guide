@@ -4,9 +4,15 @@ group: "Shader VFX"
 description: "Noise-driven displacement + foam lines + reflective tint. The shader behind puddles, ponds, and ocean surfaces."
 ---
 
+import { WaterSurfaceDemo } from "@/components/shaders/WaterSurfaceDemo";
+
 <Lede>
   A water surface is three ingredients: **noise-animated UV displacement** (wave motion), a **foam/crest highlight** (where the waves peak), and a **reflective color tint** (the water's depth and clarity). Combine them on a flat plane and you have a surface that reads as water — whether it's a puddle, a pond, or an ocean.
 </Lede>
+
+<DemoFrame label="WATER SURFACE">
+  <WaterSurfaceDemo />
+</DemoFrame>
 
 ## The shader (2D top-down water)
 

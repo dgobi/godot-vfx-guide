@@ -4,9 +4,15 @@ group: "Shader VFX"
 description: "Scan lines + flicker + RGB fringe. Three ingredients, infinite sci-fi."
 ---
 
+import { HologramDemo } from "@/components/shaders/HologramDemo";
+
 <Lede>
   A hologram is **scan lines, flicker, and RGB fringing** layered on a mostly-transparent base. Anything with those three effects reads as "projection" to the player's eye — quest-giver projections, NPC holograms, data-pad readouts, Star-Wars-style messages. The shader is compact; the result carries an entire visual genre.
 </Lede>
+
+<DemoFrame label="HOLOGRAM">
+  <HologramDemo />
+</DemoFrame>
 
 ## The shader
 

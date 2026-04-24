@@ -1,0 +1,243 @@
+/* ============================================================
+   SHARED SHADER DEMO LAYOUT
+   Used by Outline / Hologram / ShieldBubble / WaterSurface /
+   HeatHaze / DamageVignette demos. Consistent visual chrome
+   matching the existing HitFlash / Dissolve style.
+   ============================================================ */
+
+.root {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 20px;
+  align-items: flex-start;
+}
+
+.stage {
+  position: relative;
+  width: 240px;
+  aspect-ratio: 1;
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.stageClickable {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(
+      circle at 50% 40%,
+      rgba(34, 211, 238, 0.05),
+      transparent 60%
+    );
+}
+
+.canvasAlt {
+  background:
+    radial-gradient(
+      circle at 50% 40%,
+      rgba(232, 121, 249, 0.06),
+      transparent 60%
+    );
+}
+
+.fpsReadout {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+  background: rgba(7, 8, 15, 0.6);
+  padding: 3px 7px;
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.interactHint {
+  position: absolute;
+  bottom: 8px;
+  left: 10px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  background: rgba(7, 8, 15, 0.55);
+  padding: 3px 7px;
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.slider {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sliderHead {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+.value {
+  color: var(--amber);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.slider input[type="range"] {
+  appearance: none;
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--surface-raised);
+  outline: none;
+  cursor: pointer;
+}
+
+.slider input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 6px rgba(34, 211, 238, 0.5);
+  cursor: grab;
+  border: 2px solid var(--bg-deep);
+}
+
+.slider input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 6px rgba(34, 211, 238, 0.5);
+  cursor: grab;
+  border: 2px solid var(--bg-deep);
+}
+
+.colorRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.colorLabel {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+.colorPills {
+  display: flex;
+  gap: 6px;
+}
+
+.colorPill {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.15s, border-color 0.15s;
+}
+
+.colorPill:hover {
+  transform: scale(1.1);
+  border-color: var(--border-accent);
+}
+
+.colorPillActive {
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--bg-deep), 0 0 0 3px var(--cyan);
+}
+
+.pillRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.pills {
+  display: flex;
+  gap: 3px;
+}
+
+.pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  letter-spacing: 0.02em;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+
+.pill:hover {
+  color: var(--text);
+  border-color: var(--border-accent);
+}
+
+.pillActive {
+  color: var(--cyan);
+  background: var(--cyan-soft);
+  border-color: var(--cyan-line);
+}
+
+.triggerBtn {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--magenta);
+  background: var(--magenta-soft);
+  border: 1px solid var(--magenta-line);
+  padding: 6px 14px;
+  border-radius: 5px;
+  cursor: pointer;
+  align-self: flex-start;
+  transition: background 0.15s;
+}
+
+.triggerBtn:hover {
+  background: rgba(232, 121, 249, 0.2);
+}
+
+@media (max-width: 640px) {
+  .root {
+    grid-template-columns: 1fr;
+  }
+  .stage {
+    width: 100%;
+    max-width: 280px;
+    justify-self: center;
+  }
+}

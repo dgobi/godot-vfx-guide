@@ -1,0 +1,97 @@
+---
+title: "When CPU still makes sense"
+group: "CPUParticles"
+description: "The three scenarios where CPUParticles is still the right call — and the 97% of cases where it isn't."
+---
+
+<Lede>
+  `CPUParticles2D` and `CPUParticles3D` are **officially in maintenance mode** since Godot 4.2 — no new features, just bug fixes. But there are still three narrow scenarios where CPU particles remain the right call. This page catalogs them. If none of these apply to your project, you'll never write `CPUParticles2D` again after this page, and the rest of the particle section of this guide is about GPU particles exclusively.
+</Lede>
+
+## The three legitimate cases
+
+<KeyPoints>
+  <KeyPoint title="Very low-end mobile" accent="cyan">
+    Older Android / iOS devices with anemic GPUs struggle with GPU particle shaders. If your game targets **2016-or-older phones**, the compatibility renderer's GPU path can be unstable or slow. CPUParticles bypasses the shader pipeline entirely.
+  </KeyPoint>
+  <KeyPoint title="Web export without WebGL 2" accent="magenta">
+    Godot 4's HTML5 export uses WebGL 2 by default, but some older devices and locked-down browsers still fail the initialization check. If your web build must run on WebGL 1 — most relevant for enterprise, educational, or accessibility targets — fall back to CPUParticles for reliable rendering.
+  </KeyPoint>
+</KeyPoints>
+
+The third:
+
+- **Particles that must react to CPU-side game state mid-flight** — where piping the data through a shader uniform is awkward. Example: particles that snap onto specific entities in the world as they spawn, with entity positions updated per-frame from game logic. GPU particles make this feasible via `emit_particle()` (see [Manual emission](/guide/gpu-particles-2d/manual-emission)), but for legacy code or designs that cling to per-frame CPU mutation, CPU particles remain simpler.
+
+Three cases. For everything else, GPU is the default.
+
+## A minimal CPUParticles2D
+
+The API is nearly identical to `GPUParticles2D`, but the properties live on the **node itself** rather than on a separate `ParticleProcessMaterial` resource:
+
+```gdscript title="res://vfx/cpu_fallback.gd"
+extends CPUParticles2D
+
+func _ready() -> void:
+    amount = 60
+    lifetime = 1.0
+    one_shot = false
+    emitting = true
+
+    # Where GPU uses `process_material.emission_shape`, CPU uses the node directly.
+    emission_shape = CPUParticles2D.EMISSION_SHAPE_POINT
+    direction = Vector2(0, -1)
+    spread = 30.0
+    initial_velocity_min = 60.0
+    initial_velocity_max = 120.0
+
+    gravity = Vector2(0, 40)
+    damping_min = 0.4
+    damping_max = 0.8
+
+    scale_amount_min = 0.6
+    scale_amount_max = 1.0
+    scale_amount_curve = preload("res://vfx/curves/peak.tres")
+
+    color_ramp = preload("res://vfx/gradients/flame.tres")
+
+    texture = preload("res://vfx/flame_particle.png")
+```
+
+The same `Curve` and `Gradient` resources that a GPU `ParticleProcessMaterial` uses work here too — authoring your curves once and reusing them is encouraged.
+
+## What CPU gets you
+
+- **Guaranteed rendering on any hardware Godot supports.** No GPU shader dependencies.
+- **CPU-side `emit()`** that can directly place particles at scripted positions with per-particle values. GPU has this too via `emit_particle()`, but CPU's version is slightly more forgiving.
+- **Simpler debugging** — you can attach a script that inspects live particle state (there's no equivalent GPU inspector).
+
+## What CPU costs you
+
+Everything in the rest of this guide's GPUParticles section, plus:
+
+- **Every per-frame particle costs CPU time** — you hit frame-rate walls at hundreds of particles rather than thousands
+- **No trails, sub-emitters, or attractors** — these features are GPU-only
+- **No particle shaders** — motion logic is limited to what the node's properties expose
+- **Linear cost scaling** — doubling `amount` roughly doubles the CPU cost
+
+On a 2020 mid-range desktop, expect frame cost problems around **800-1200 concurrent CPU particles**. GPU, for reference, is still fine at 5,000+.
+
+## If you came from Godot 3.x
+
+`CPUParticles2D` looks identical to how you remember it. `GPUParticles2D` is the renamed `Particles2D` from Godot 3, with a process material instead of inline properties. If you're porting:
+
+1. Right-click any `CPUParticles2D` / `Particles2D` node in Godot 4.
+2. Choose **"Convert to GPUParticles2D"**.
+3. Godot generates an equivalent `ParticleProcessMaterial` and reassigns it.
+4. Most parameters translate 1:1. A few require re-authoring — see [Migrating CPU → GPU](/guide/cpu-particles/migrating).
+
+<Callout variant="info">
+  **The convert tool exists because the engine team wants you to migrate.** If you started a project in 3.x or a year-old 4.x tutorial and your particles are `CPUParticles2D`, running the conversion is almost always an upgrade.
+</Callout>
+
+## Mental model
+
+`CPUParticles` is a **compatibility node**. It exists so that games targeting older hardware, browsers missing WebGL 2, or legacy code continue to work. For a modern Godot 4.6+ project targeting the platforms the engine still actively supports, reach for `GPUParticles2D` / `GPUParticles3D` instead — the rest of this guide's particle section assumes you have.
+
+If none of the three scenarios at the top of this page apply to your project, you're done with CPU particles. Move on to the rest of the guide — you'll never need to write `CPUParticles2D` again.

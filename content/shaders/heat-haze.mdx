@@ -4,9 +4,17 @@ group: "Shader VFX"
 description: "Screen-space distortion in a radius. The shader behind deserts, lava, rocket exhaust, and invisible enemies."
 ---
 
+import { HeatHazeDemo } from "@/components/shaders/HeatHazeDemo";
+
 <Lede>
   Heat haze is **screen-space UV distortion** — sample the scene behind your sprite with noise-offset coordinates. The world *warps* inside the sprite's bounds, reading as air shimmer from heat. The shader is short, but it unlocks a family of effects: lava pools, hot vents, jet exhaust, teleport distortions, even *invisible enemies* rendered only by their silhouette's distortion.
 </Lede>
+
+<DemoFrame label="HEAT HAZE">
+  <HeatHazeDemo />
+</DemoFrame>
+
+The demo distorts a procedural horizon scene. Stronger distortion near the ground mimics real heat-haze physics — the hotter air close to the ground refracts more than the cooler air above.
 
 ## The shader
 

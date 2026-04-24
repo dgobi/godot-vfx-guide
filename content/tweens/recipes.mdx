@@ -1,16 +1,20 @@
 ---
 title: "Tween recipes"
 group: "Tweens"
-description: "Six drop-in patterns you'll reuse forever. Copy, paste, tune, ship."
+description: "Eight drop-in patterns you'll reuse forever. Copy, paste, tune, ship."
 ---
 
+import { TweenRecipeDemo } from "@/components/demos/TweenRecipeDemo";
+
 <Lede>
-  You don't need a new tween for every effect. Most of what you'll build is a remix of **five or six canonical patterns** — pop-in, shake, fade-sequence, button press, counter spring, hover pulse. This page is the copy-paste reference.
+  You don't need a new tween for every effect. Most of what you'll build is a remix of **eight canonical patterns** — pop-in, snap, fade, counter, shake, button press, error shake, attention wiggle. This page is the copy-paste reference, each with a small live demo above its code.
 </Lede>
 
 ## Pop-in
 
 An element appears with a satisfying overshoot. Use for pickups, tooltips, dialog boxes, any UI arrival.
+
+<TweenRecipeDemo recipe="pop-in" />
 
 ```gdscript title="res://vfx/recipe_pop_in.gd"
 extends Control
@@ -20,15 +24,75 @@ func pop_in() -> void:
     modulate.a = 0.0
     var tween := create_tween().set_parallel(true)
     tween.tween_property(self, "scale", Vector2.ONE, 0.4) \
-        .set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-    tween.tween_property(self, "modulate:a", 1.0, 0.2)
+        .set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+    tween.tween_property(self, "modulate:a", 1.0, 0.22)
 ```
 
-`set_parallel(true)` at the top runs both tweens on the same clock. BACK overshoots briefly past 1.0 before settling — what reads as "bounce into existence."
+`set_parallel(true)` at the top runs both tweens on the same clock. ELASTIC overshoots past 1.0 and wobbles briefly before settling — what reads as "bounce into existence." Use BACK for a subtler version without the wobble.
 
-## Shake
+## Satisfying snap
 
-Positional noise that decays. For hit reactions, emphasis, mistakes. Tune `intensity` and `duration` to match the severity of the thing being shaken.
+An element slides into position with a tiny overshoot. The cheapest way to make a panel or marker feel *placed* rather than *appeared*.
+
+<TweenRecipeDemo recipe="snap" />
+
+```gdscript title="res://vfx/recipe_snap.gd"
+extends Node2D
+
+func snap_to(target: Vector2) -> void:
+    var tween := create_tween()
+    tween.tween_property(self, "position", target, 0.4) \
+        .set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+```
+
+BACK + EASE_OUT is the workhorse curve for anything that should *arrive*. Duration 0.3-0.5s is the sweet spot; shorter feels rushed, longer starts to feel soft.
+
+## Soft fade
+
+Fade a modulate.a from 0 → 1. For UI arrivals, overlay introductions, anything that should appear without motion.
+
+<TweenRecipeDemo recipe="fade" />
+
+```gdscript title="res://vfx/recipe_fade.gd"
+extends CanvasLayer
+
+func fade_in(duration: float = 0.25) -> void:
+    modulate.a = 0.0
+    var tween := create_tween()
+    tween.tween_property(self, "modulate:a", 1.0, duration) \
+        .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+```
+
+QUAD + EASE_OUT is the safest curve in the entire easing gallery. Never feels wrong. Use LINEAR only when you specifically need mechanical, featureless fade — which is almost never.
+
+## Number counter
+
+Numeric values that smoothly interpolate feel far more alive than values that snap. See [`tween_method`](/guide/tweens/tween-method) for the full story.
+
+<TweenRecipeDemo recipe="counter" />
+
+```gdscript title="res://vfx/recipe_counter.gd"
+extends Label
+
+var _value: float = 0.0
+
+func set_target(new_value: float) -> void:
+    var tween := create_tween()
+    tween.tween_method(_render, _value, new_value, 0.9) \
+        .set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+    _value = new_value
+
+func _render(v: float) -> void:
+    text = str(int(round(v)))
+```
+
+QUART + EASE_OUT — fast start, gentle settle — is right for score counters. Swap to ELASTIC if you want the value to overshoot before landing (more "game feel," less readable for large numbers).
+
+## Screen shake
+
+Positional noise that decays. For hit reactions, emphasis, impact. Tune `intensity` and `duration` to match severity.
+
+<TweenRecipeDemo recipe="shake" />
 
 ```gdscript title="res://vfx/recipe_shake.gd"
 extends Node2D
@@ -36,7 +100,6 @@ extends Node2D
 func shake(intensity: float = 8.0, duration: float = 0.25) -> void:
     var start := position
     var tween := create_tween()
-    # 6 quick jogs in random directions
     var steps := 6
     var step_time := duration / float(steps)
     for i in steps:
@@ -46,32 +109,16 @@ func shake(intensity: float = 8.0, duration: float = 0.25) -> void:
             randf_range(-intensity, intensity) * decay
         )
         tween.tween_property(self, "position", start + offset, step_time)
-    # Settle back exactly
     tween.tween_property(self, "position", start, step_time)
 ```
 
-Linear decay on the intensity gives a believable fade-out. Use EASE_OUT on the final settle if you want it to ease into stillness.
+Linear decay on the intensity gives a believable fade-out. For heavier hits use quadratic decay (`decay * decay`) — the first frame hits hard and the rest falls off fast, which reads as weightier than a uniform decay.
 
-## Fade sequence
-
-Fade in, hold, fade out. For screen wipes, damage vignettes, hit flashes over a whole scene.
-
-```gdscript title="res://vfx/recipe_fade_sequence.gd"
-extends CanvasLayer
-
-func flash(hold: float = 0.1) -> void:
-    $Overlay.modulate.a = 0.0
-    var tween := create_tween()
-    tween.tween_property($Overlay, "modulate:a", 1.0, 0.05)
-    tween.tween_interval(hold)
-    tween.tween_property($Overlay, "modulate:a", 0.0, 0.2)
-```
-
-Three-beat structure: **in (fast), hold, out (slow)**. Never symmetrical — the attack is faster than the release.
-
-## Button press
+## Juicy button press
 
 Visible feedback for any pressable element. Pair this with a sound for gold-standard feel.
+
+<TweenRecipeDemo recipe="button-press" />
 
 ```gdscript title="res://vfx/recipe_button_press.gd"
 extends TextureButton
@@ -94,61 +141,60 @@ func _on_pressed() -> void:
 
 The three beats (**compress, overshoot, settle**) are why this reads as *tactile* — it mimics the physics of pressing something springy. A single linear tween of the scale will look dead.
 
-## Counter spring
+## Shake on error
 
-Numeric values that overshoot and settle feel alive. See [`tween_method`](/guide/tweens/tween-method) for the full explanation.
+A short, sharp horizontal wobble that signals "invalid input" without being punishing. For form validation failures, locked-door attempts, incorrect answers.
 
-```gdscript title="res://vfx/recipe_counter_spring.gd"
-extends Label
+<TweenRecipeDemo recipe="error-shake" />
 
-var _value: float = 0.0
-
-func set_target(new_value: float) -> void:
-    var tween := create_tween()
-    tween.tween_method(_render, _value, new_value, 0.5) \
-        .set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
-    _value = new_value
-
-func _render(v: float) -> void:
-    text = str(int(round(v)))
-```
-
-Use for score, HP, gold counters, XP bars. ELASTIC gives the "spool past then land" feel; CUBIC is a subtler choice if ELASTIC is too bouncy.
-
-## Hover pulse
-
-Subtle scale loop that signals interactivity. Use on important UI — main menu buttons, call-to-action cards — not on everything. If too many elements pulse, nothing feels emphasized.
-
-```gdscript title="res://vfx/recipe_hover_pulse.gd"
+```gdscript title="res://vfx/recipe_error_shake.gd"
 extends Control
 
-var _pulse_tween: Tween
-
-func _ready() -> void:
-    mouse_entered.connect(_start_pulse)
-    mouse_exited.connect(_stop_pulse)
-
-func _start_pulse() -> void:
-    _stop_pulse()
-    _pulse_tween = create_tween().set_loops()
-    _pulse_tween.tween_property(self, "scale", Vector2.ONE * 1.04, 0.6) \
-        .set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-    _pulse_tween.tween_property(self, "scale", Vector2.ONE, 0.6) \
-        .set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-
-func _stop_pulse() -> void:
-    if _pulse_tween:
-        _pulse_tween.kill()
-        _pulse_tween = null
-    scale = Vector2.ONE
+func shake_error() -> void:
+    var start := position
+    var tween := create_tween()
+    var offsets := [10.0, -8.0, 6.0, -4.0, 2.0, 0.0]
+    for off in offsets:
+        tween.tween_property(self, "position:x", start.x + off, 0.06) \
+            .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 ```
 
-`.set_loops()` with no argument loops forever. **Always** kill it when the pulse should stop — SINE oscillations don't auto-terminate and will survive the node leaving the tree if the tween isn't explicitly cleaned up.
+Strictly horizontal — vertical shake reads as "damage," horizontal reads as "no." Amplitudes decay in a deliberate pattern (10, 8, 6, 4, 2, 0) rather than random noise — readers perceive the rhythm as *corrective* rather than chaotic.
+
+## Attention wiggle
+
+A subtle periodic rotation that draws the eye without demanding a click. For important-but-not-urgent UI — quest markers, unread notifications, tutorial pointers.
+
+<TweenRecipeDemo recipe="wiggle" />
+
+```gdscript title="res://vfx/recipe_wiggle.gd"
+extends Control
+
+var _wiggle_tween: Tween
+
+func start_wiggle() -> void:
+    stop_wiggle()
+    _wiggle_tween = create_tween().set_loops()
+    _wiggle_tween.tween_property(self, "rotation", deg_to_rad(5.0), 0.6) \
+        .set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+    _wiggle_tween.tween_property(self, "rotation", deg_to_rad(-5.0), 1.2) \
+        .set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+    _wiggle_tween.tween_property(self, "rotation", 0.0, 0.6) \
+        .set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+func stop_wiggle() -> void:
+    if _wiggle_tween:
+        _wiggle_tween.kill()
+        _wiggle_tween = null
+    rotation = 0.0
+```
+
+`.set_loops()` with no argument loops forever — **always** kill it before the node leaves the tree or the tween keeps running on a freed transform. Five degrees is the sweet spot: visible enough to notice, subtle enough not to demand attention.
 
 <Callout variant="tip">
-  **Combine recipes freely.** A pickup poof is usually pop-in + particle burst + sound callback. A damage event is usually shake + fade sequence (for red vignette) + counter spring (for HP decreasing). The recipes stack because tweens compose — each one takes ownership of a specific channel of animation (scale, position, modulate) and doesn't fight others on different channels.
+  **Combine recipes freely.** A pickup poof is usually pop-in + particle burst + sound callback. A damage event is usually shake + fade (for red vignette) + counter (for HP decreasing). The recipes stack because tweens compose — each one takes ownership of a specific channel of animation (scale, position, modulate, rotation) and doesn't fight others on different channels.
 </Callout>
 
 ## Mental model
 
-Think of recipes as **primitives**, not finished effects. A screen shake is a verb; a damage reaction is a sentence. You'll build the sentences out of the verbs over and over. The six above will cover probably 80% of the UI animation work in any game — the other 20% is almost always a remix of them in parallel.
+Think of recipes as **primitives**, not finished effects. A screen shake is a verb; a damage reaction is a sentence. You'll build the sentences out of the verbs over and over. The eight above will cover probably 80% of the UI animation work in any game — the other 20% is almost always a remix of them in parallel.

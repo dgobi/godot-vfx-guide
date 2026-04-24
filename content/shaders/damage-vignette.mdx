@@ -4,9 +4,17 @@ group: "Shader VFX"
 description: "Red radial gradient around the screen edge. The shader that tells the player 'you're hurt' before the HP bar does."
 ---
 
+import { DamageVignetteDemo } from "@/components/shaders/DamageVignetteDemo";
+
 <Lede>
   A damage vignette is **a red radial gradient that darkens at the screen's edges, concentrated strongest when the player takes a hit**. It's pre-rational — the player sees the red before reading any UI. Two lines of shader code, paired with a well-tuned tween, turn "HP number went down" into "I can *feel* the damage."
 </Lede>
+
+<DemoFrame label="DAMAGE VIGNETTE">
+  <DamageVignetteDemo />
+</DemoFrame>
+
+Click **TAKE DAMAGE** to trigger a spike-and-decay intensity animation. Raise `pulse_rate` above 0 to simulate the low-HP heartbeat throb.
 
 ## The shader
 
