@@ -1,0 +1,149 @@
+---
+title: "Emission shapes & meshes"
+group: "GPUParticles 3D"
+description: "Beyond sphere and box: emission from an arbitrary mesh's surface. The feature that turns any 3D model into a particle source."
+---
+
+<Lede>
+  3D inherits the four basic emission shapes (point, sphere, box, ring) from 2D, but adds a **superpower**: particles can spawn from any `MeshInstance3D` in your scene — sampled across its surface with proper density. This is how you make a character *disintegrate into embers*, a sword *trail magic from its edge*, or a ground mesh *emit dust along its contour*.
+</Lede>
+
+## The four basic shapes (revisited in 3D)
+
+- **Point** — spawns at origin
+- **Sphere** — uniform inside a 3D sphere of `emission_sphere_radius`
+- **Box** — uniform inside a 3D box of `emission_box_extents` (Vector3)
+- **Ring** — uniform inside a **torus** around `emission_ring_axis`, bounded by inner and outer radii, with `emission_ring_height` for torus thickness
+
+In 3D, the ring's torus orientation is a meaningful design decision:
+
+```gdscript title="res://vfx/ring_orientations.gd"
+# Ground-level magic circle (lies flat on the floor)
+mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+mat.emission_ring_axis = Vector3.UP
+mat.emission_ring_radius = 2.0
+mat.emission_ring_inner_radius = 1.7
+mat.emission_ring_height = 0.05
+
+# Vertical ring (stands up around a character)
+mat.emission_ring_axis = Vector3.FORWARD  # around the Z axis
+```
+
+## Points arrays — spawn from a mesh surface
+
+The two powerful shapes are `EMISSION_SHAPE_POINTS` and `EMISSION_SHAPE_DIRECTED_POINTS`. They read from three arrays on the material:
+
+- `emission_point_count` — number of points
+- `emission_point_texture` — a `Texture2D` encoding per-point positions (one texel per point, RGBA = XYZ+pad)
+- `emission_normal_texture` (directed only) — per-point surface normals (used to fling particles out *along* the surface normal)
+- `emission_color_texture` — per-point initial colors
+
+The arrays live in textures because the GPU reads them at emission time. You **don't hand-author** these textures — Godot builds them from a mesh.
+
+## Generating points from a mesh (the editor workflow)
+
+This is the key workflow you'll use:
+
+1. Select a `GPUParticles3D` in your scene.
+2. Ensure `process_material` is assigned.
+3. Click the **GPUParticles3D → Emission Points → Generate** menu at the top of the 3D viewport.
+4. A dialog asks for:
+   - The **source mesh** (a `MeshInstance3D` anywhere in your scene)
+   - The **emission count** (how many points to sample)
+   - Whether to capture **surface normals** (needed for `DIRECTED_POINTS`)
+   - Whether to capture **vertex colors** (for per-point color)
+5. Godot generates three `Texture2D` resources and assigns them to the process material.
+
+The result: the particle system now spawns along the surface of your mesh, with per-point normals if requested.
+
+## Disintegration effect — mesh-based emission in practice
+
+A character model disintegrating into particles:
+
+```gdscript title="res://vfx/character_disintegrate.gd"
+extends Node3D
+
+@onready var _mesh: MeshInstance3D = $Model
+@onready var _particles: GPUParticles3D = $Disintegrator
+
+func trigger_disintegrate() -> void:
+    # Points and normals were pre-generated in the editor from _mesh
+    # (step above). At runtime, we just activate emission.
+    _mesh.visible = false
+    _particles.emitting = true
+    _particles.restart()
+```
+
+The process material uses these fields to fling particles along the model's normals:
+
+```gdscript title="res://vfx/disintegrate_material.gd"
+# emission_shape = DIRECTED_POINTS (pre-baked from the character mesh)
+# emission_point_count = 2048
+
+# Fling each particle along its baked normal
+mat.radial_accel_min = 3.0
+mat.radial_accel_max = 5.0
+
+# Slow down as they drift
+mat.damping_as_friction = true
+mat.damping_min = 0.5
+mat.damping_max = 1.5
+
+# Shrink and fade
+mat.scale_curve = preload("res://vfx/curves/fade_out.tres")
+mat.alpha_curve = preload("res://vfx/curves/hard_fade.tres")
+mat.color_ramp = preload("res://vfx/gradients/ember.tres")
+```
+
+The effect: every vertex of the character becomes a particle that flings outward along the surface's normal direction, like the character is crumbling outward.
+
+<Callout variant="tip">
+  **Bake more points than you need, then scale with `amount`.** Generate `emission_point_count = 4096` but set the node's `amount = 512` — you get well-distributed sampling across the mesh without a huge particle population. More points = finer surface sampling; more `amount` = more visual density.
+</Callout>
+
+## Surface-area sampling vs vertex sampling
+
+When Godot samples a mesh for emission points, it **samples by surface area**, not by vertex count. A large triangle gets proportionally more sample points than a small one. This is usually what you want — it gives a visually uniform distribution across the mesh's surface regardless of geometry topology.
+
+If you *do* want vertex-count-based sampling (for a more "faceted" look with emissions clustering on detailed areas), that's not directly supported — you'd build the points manually and feed them in via `emission_points`. Rare.
+
+## `emission_points` via code
+
+For procedural or dynamic emission arrays, build the points in GDScript:
+
+```gdscript title="res://vfx/procedural_points.gd"
+func build_spiral_emission(count: int, radius: float) -> Texture2D:
+    var img := Image.create(count, 1, false, Image.FORMAT_RGBAF)
+    for i in count:
+        var t := float(i) / float(count)
+        var angle := t * TAU * 4.0  # 4 full rotations
+        var r := lerp(0.5, radius, t)
+        var pos := Vector3(cos(angle) * r, t * 2.0, sin(angle) * r)
+        img.set_pixel(i, 0, Color(pos.x, pos.y, pos.z, 0.0))
+    return ImageTexture.create_from_image(img)
+
+# Usage
+var spiral_tex := build_spiral_emission(500, 3.0)
+process_material.emission_point_count = 500
+process_material.emission_point_texture = spiral_tex
+process_material.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINTS
+```
+
+The pixel format `RGBAF` is critical — positions are floats, not 0-255 bytes.
+
+## Common effects by emission source
+
+| Effect | Emission source |
+|---|---|
+| Fireflies in a field | Sphere with high `emission_sphere_radius`, low emission rate |
+| Torch flame | Small box (`Vector3(0.05, 0.01, 0.05)`) + upward direction |
+| Character aura | Sphere from the character's bounding radius, low spread |
+| Magic circle | Ring with `emission_ring_axis = Vector3.UP` |
+| Dusty floor | Ring with large radius, `emission_ring_height = 0.1`, gentle y-velocity |
+| Disintegration | Mesh-baked `DIRECTED_POINTS`, outward radial accel |
+| Flowing lava surface | Points baked from a terrain mesh, upward velocity with noise |
+| Sword edge sparkles | Points baked from a sword blade mesh, `emission_point_count = 64` |
+
+## Mental model
+
+Emission shape is about **source geometry**. Sphere and box answer "where, abstractly, are these particles coming from?" Points arrays answer "from **that specific thing** in the world." When the effect has a clear physical source — a sword, a character, a terrain patch — bake the points from that source. When the effect is a concept with no physical shape — an aura, a zone, a field — use the analytic shapes.

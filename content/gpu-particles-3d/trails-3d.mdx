@@ -1,0 +1,138 @@
+---
+title: "Trails in 3D"
+group: "GPUParticles 3D"
+description: "Same property, same vocabulary as 2D — but in 3D, trail orientation and camera relationship matter, and the mesh ribbon takes real geometry."
+---
+
+<Lede>
+  `trail_enabled` works the same way in `GPUParticles3D` as in 2D: flip the flag, tune `trail_lifetime` and `trail_sections`, and every particle grows a ribbon behind it. The wrinkle is that 3D trails are real **3D ribbon meshes** — they have two directions of orientation (facing the camera vs. laid along a plane), and getting those right is the difference between "swooshy" and "flat paper tape."
+</Lede>
+
+## Enabling trails in 3D
+
+The properties are identical to 2D:
+
+```gdscript title="res://vfx/3d_trail_setup.gd"
+extends GPUParticles3D
+
+func _ready() -> void:
+    trail_enabled = true
+    trail_lifetime = 0.3
+    trail_sections = 8
+    trail_section_subdivisions = 2  # Smoother curved interpolation
+```
+
+But you now need a **trail mesh** in addition to (or instead of) the draw passes. Godot automatically generates a ribbon mesh from particle position history when `trail_enabled = true`; the trail's appearance is driven by its material.
+
+## Trail material — separate from draw passes
+
+Unlike 2D (where the particle and trail share a material), 3D particles have a **distinct trail material** accessible via:
+
+```gdscript title="res://vfx/3d_trail_material.gd"
+# Trail uses its own mesh + material pair. The process material's texture
+# doesn't apply to trails; you configure them separately.
+var trail_mat := StandardMaterial3D.new()
+trail_mat.albedo_texture = preload("res://vfx/trail_stripe.png")
+trail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+trail_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+trail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+# Billboard the trail ribbon to always face the camera
+trail_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+```
+
+The `BILLBOARD_PARTICLES` mode specifically orients trail ribbons to face the camera along their width — so the ribbon reads as **tape** rather than as **paper flapping at angles**.
+
+## Two trail orientations
+
+Trails have two legitimate looks depending on the effect:
+
+<KeyPoints>
+  <KeyPoint title="Camera-facing (billboarded)" accent="cyan">
+    Ribbon rotates so the wide axis always faces the camera. Reads as a **glowing streak** — comet tails, laser beams, sword slashes viewed from most angles.
+  </KeyPoint>
+  <KeyPoint title="World-aligned" accent="magenta">
+    Ribbon stays flat in its world-space orientation as it was laid down. Reads as a **ribbon or ticker tape** — paper streamers, banners, cloth trails in the air.
+  </KeyPoint>
+</KeyPoints>
+
+Most VFX want billboarded. Only reach for world-aligned when the ribbon itself has meaningful orientation (a flag trail behind a character, for instance).
+
+## Trail sections and curves
+
+Just like 2D, `trail_sections` controls mesh resolution along the ribbon. In 3D, **long trails need more sections** to look smooth when they curve — a straight laser trail with 4 sections is fine; a swooping magic bolt with 4 sections shows visible flat segments on the outside of curves.
+
+Rule of thumb for 3D:
+
+- Straight or gently curved trails: 4-8 sections
+- Looping, bouncing, or sharply curved trails: 12-20 sections
+- Continuous long-lived beams: 24+ sections, but budget carefully
+
+`trail_section_subdivisions` adds Bezier-style interpolation between sections without adding vertex count — a cheap way to smooth curves. Use 2-3 as a default for anything with noticeable bending.
+
+## A 3D sword-slash trail
+
+```gdscript title="res://vfx/3d_sword_slash.gd"
+extends GPUParticles3D
+
+func _ready() -> void:
+    amount = 1
+    one_shot = true
+    emitting = false
+    lifetime = 0.3
+
+    trail_enabled = true
+    trail_lifetime = 0.25
+    trail_sections = 16
+    trail_section_subdivisions = 2
+
+    # Empty draw pass — just the trail, no per-particle quad
+    draw_pass_1 = null
+
+    # Trail material: additive, billboarded, gradient-alpha texture
+    var trail_mat := StandardMaterial3D.new()
+    trail_mat.albedo_texture = preload("res://vfx/trail_gradient.png")
+    trail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    trail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    trail_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+    trail_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+    # Trail goes on material_override, not draw_pass_1 material
+    material_override = trail_mat
+
+    # Process material: particle launches in an arc (a sword's motion)
+    process_material = preload("res://vfx/slash_arc.tres")
+
+func swing() -> void:
+    restart()
+```
+
+One particle with a 16-section trail, 0.3 second lifetime — the entire swing reads as a single sweeping ribbon.
+
+## Trails and `local_coords`
+
+The same rule as 2D, but more consequential in 3D where characters rotate around multiple axes:
+
+- `local_coords = true` — trail stays glued to the emitter's coordinate frame. Good for ribbons that should flow *with* the emitter (a swirling magic aura attached to a character).
+- `local_coords = false` — trail's history is in world space. The ribbon marks where the emitter *was*, regardless of where it's going. Good for flight paths, projectile trails.
+
+Getting this wrong is the single most common 3D trail bug. A sword swing wants `local_coords = true` (the trail rotates with the arm). A flying arrow wants `false` (the trail stays in the world).
+
+## Performance in 3D
+
+Trail vertex count grows with both `trail_sections` and `amount`. For reference:
+
+- 32 particles × 8 sections = 512 vertices — free.
+- 128 particles × 16 sections = 4,096 vertices — fine on modern GPUs.
+- 512 particles × 16 sections = 16,384 vertices — noticeable; profile before committing.
+
+Additional 3D cost factors:
+
+- **TAA amplification.** Temporal anti-aliasing smears trails visually and can reveal sampling artifacts. Consider disabling TAA on trail-heavy viewports.
+- **Overdraw in motion.** Long trails with additive blend stack overdraw on overlapping regions — a curving trail sees its own earlier segments.
+
+<Callout variant="warn">
+  **Mesh trails in 3D don't update normals automatically.** If your trail material uses lit shading (instead of unshaded), the ribbon's normal calculations can produce weird shading at curve peaks. Almost every VFX trail wants `shading_mode = SHADING_MODE_UNSHADED` — reach for unshaded first, then only switch to lit if the effect specifically needs to react to scene lighting.
+</Callout>
+
+## Mental model
+
+A 3D trail is a **ribbon mesh generated from particle position history**, drawn with its own material. Most of the 2D intuition transfers — the differences come from 3D space requiring you to **decide billboard vs world-aligned** and **budget vertex count against a triangle-per-pixel-costly GPU**. Most effects want billboarded, short-ish, modest-section trails. Save the 20-section extravaganzas for hero moments.

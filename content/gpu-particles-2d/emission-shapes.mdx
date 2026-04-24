@@ -1,0 +1,117 @@
+---
+title: "Emission shapes"
+group: "GPUParticles 2D"
+description: "Six shapes cover every 2D emission pattern. Picking the right one is the difference between 'magic works' and 'magic looks obviously fake.'"
+---
+
+import { EmissionShapeVisualizer } from "@/components/demos/EmissionShapeVisualizer";
+
+<Lede>
+  The **emission shape** decides where each particle spawns relative to the emitter — a point, a disc, a rectangle, a ring, or a custom set of points. It feels like a small knob, but it's one of the most visually consequential decisions you'll make per effect. The wrong shape makes a correct effect look wrong.
+</Lede>
+
+<DemoFrame label="EMISSION VOLUMES">
+  <EmissionShapeVisualizer />
+</DemoFrame>
+
+Toggle between shapes and watch the particles' initial positions change. The magenta dashed outline is the emission **volume** — the region inside which each particle is sampled uniformly.
+
+## The four everyday shapes
+
+<KeyPoints>
+  <KeyPoint title="Point" accent="cyan">
+    **Everything spawns at the emitter origin.** All visual variety comes from direction + spread + velocity range. Best for explosions, fireworks, jets, magic projectiles.
+  </KeyPoint>
+  <KeyPoint title="Sphere" accent="magenta">
+    **Uniform inside a disc** of `emission_sphere_radius` (2D ignores Z, so it's really a disc). Gives emitters visible *volume*. Best for ambient glows, auras, plume bases, soft explosions.
+  </KeyPoint>
+</KeyPoints>
+
+Two more:
+
+- **Box** — uniform inside a rectangle of `emission_box_extents`. The rectangle is centered on the emitter with the extents as half-widths. Perfect for rain (tall thin box at top of screen), fire (wide short box at the base), snow (wide box above camera).
+- **Ring** — uniform inside an annulus defined by `emission_ring_inner_radius` and `emission_ring_radius`. Particles spawn only between the two radii. Portal rings, shockwaves, magical runes, enemy spawn indicators.
+
+## The specialist shapes
+
+Two more shapes exist but come up less often:
+
+- **`EMISSION_SHAPE_DIRECTED_POINTS`** — spawns particles from a `PackedVector3Array` of **positions**, each with a **per-point direction**. Stored in `emission_points` and `emission_normals`. Useful when you've baked a character silhouette into an emission array and want each point to fire outward relative to the character's shape.
+- **`EMISSION_SHAPE_POINTS`** — same as above but without per-point directions. Particles still fly in the global `direction` cone; positions just sample from the points array.
+
+Both of these are typically **generated from a source image** via the editor's **Convert to GPUParticles2D** workflow on a Sprite2D. You rarely hand-build the point arrays.
+
+## Picking the right shape — a decision guide
+
+```gdscript title="res://vfx/shape_decision.gd"
+# "What's the source volume of the thing I'm modeling?"
+
+# Something that emits from a single point in space
+# → POINT (explosion, jet, gun muzzle)
+material.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
+
+# Something that has a visible spawn area, blob-shaped
+# → SPHERE (aura, dust cloud, soft fire)
+material.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+material.emission_sphere_radius = 32.0
+
+# Something rectangular: rain, snow, top-down fire
+# → BOX (pair extents with the physical source shape)
+material.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+material.emission_box_extents = Vector3(200.0, 4.0, 0.0)  # wide + thin (rain)
+
+# A ring of activity around a center point
+# → RING (portal, shockwave, radial spawn)
+material.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+material.emission_ring_inner_radius = 48.0
+material.emission_ring_radius = 56.0  # narrow band = sharp ring
+
+# A specific silhouette, baked from an image
+# → POINTS or DIRECTED_POINTS (character aura, exact decal)
+```
+
+<Callout variant="tip">
+  **Ring width controls crispness.** `outer - inner` is the thickness of the ring. `60..64` (width 4) gives a sharp magical circle. `30..90` (width 60) gives a soft glowing halo. Tune width to taste — it changes the effect's character more than the radius itself.
+</Callout>
+
+## The shape-parameter conditional trap
+
+Every shape has its own set of shape-specific properties:
+
+| Shape | Properties that matter |
+|---|---|
+| Point | (none beyond position) |
+| Sphere | `emission_sphere_radius` |
+| Box | `emission_box_extents` |
+| Ring | `emission_ring_inner_radius`, `emission_ring_radius`, `emission_ring_height`, `emission_ring_axis` |
+| Points / Directed Points | `emission_points`, `emission_normals`, `emission_colors` |
+
+**The inspector doesn't hide properties that don't apply to the current shape.** If you set `emission_ring_radius = 64.0` while `emission_shape = BOX`, Godot silently ignores the ring radius — no error, no warning, no visual change. Newcomers spend hours debugging this.
+
+<Callout variant="warn">
+  **Read the shape first, the shape-specific properties second.** When you edit a process material in the inspector, glance at `emission_shape` before you touch anything shape-specific. If you're about to tune `emission_sphere_radius`, confirm the shape is actually `SPHERE`.
+</Callout>
+
+## Generating `emission_points` from an image
+
+One of Godot's most underused features — bake a `Sprite2D`'s silhouette into an emission array so particles spawn along the sprite's opaque pixels:
+
+1. Select a `Sprite2D` that has the shape you want to emit from.
+2. In the editor toolbar, choose **Sprite2D → Convert to GPUParticles2D**.
+3. Godot builds the points array automatically.
+
+This is how you do a character **disintegration** effect: run the sprite through the conversion, spawn particles along the silhouette, and give them outward `radial_accel`.
+
+```gdscript title="res://vfx/character_disintegrate.gd"
+# After running the convert step, you'll have a GPUParticles2D with
+# emission_shape = EMISSION_SHAPE_POINTS and emission_points populated.
+# Finish the effect with:
+material.radial_accel_min = 80.0
+material.radial_accel_max = 150.0
+material.damping_min = 1.5  # particles slow down as they drift
+material.scale_curve = preload("res://vfx/shrink_out.tres")
+```
+
+## Mental model
+
+Emission shape is the **stage** that particles walk out from. Point is a single doorway. Sphere is a stage with a floor. Box is a hallway. Ring is a circular pit. Everything else about the effect — speed, direction, appearance — is what the particles *do* once they leave the stage. Pick the stage that matches the source shape of the real-world thing you're modeling, and the effect will read honestly.

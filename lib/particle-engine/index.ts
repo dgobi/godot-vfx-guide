@@ -1,7 +1,7 @@
 import { Emitter } from "./emitter";
 import { Renderer } from "./renderer";
 import { createRng } from "./rng";
-import type { EngineOptions, Vec2 } from "./types";
+import type { Attractor, EngineOptions, Vec2 } from "./types";
 
 /**
  * High-level canvas particle runner. Owns the rAF loop, IntersectionObserver
@@ -76,6 +76,7 @@ export class ParticleEngine {
       this.emitter.preprocess(
         this.options.emitter.preprocess,
         this.getOrigin(),
+        this.options.attractors,
       );
     }
 
@@ -84,7 +85,7 @@ export class ParticleEngine {
     if (this.reducedMotion) {
       // Run a short preprocess so the snapshot has visible particles, then stop.
       if (this.options.emitter.preprocess === 0) {
-        this.emitter.preprocess(0.4, this.getOrigin());
+        this.emitter.preprocess(0.4, this.getOrigin(), this.options.attractors);
       }
       this.renderFrame();
       return;
@@ -122,6 +123,10 @@ export class ParticleEngine {
     this.options.origin = origin;
   }
 
+  setAttractors(attractors: Attractor[] | undefined): void {
+    this.options.attractors = attractors;
+  }
+
   getOrigin(): Vec2 {
     return this.options.origin ?? {
       x: this.renderer.width / 2,
@@ -150,7 +155,7 @@ export class ParticleEngine {
 
     const origin = this.getOrigin();
     while (this.accumulator >= this.fixedDt) {
-      this.emitter.update(this.fixedDt, origin);
+      this.emitter.update(this.fixedDt, origin, this.options.attractors);
       this.accumulator -= this.fixedDt;
     }
 

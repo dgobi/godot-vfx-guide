@@ -1,4 +1,5 @@
 import type {
+  Attractor,
   EmitterConfig,
   Particle,
   ProcessMaterial,
@@ -57,14 +58,19 @@ export class Emitter {
   }
 
   /** Fast-forward the simulation by `seconds`, without drawing. */
-  preprocess(seconds: number, origin: Vec2, stepDt = 1 / 60): void {
+  preprocess(
+    seconds: number,
+    origin: Vec2,
+    attractors: Attractor[] | undefined = undefined,
+    stepDt = 1 / 60,
+  ): void {
     const steps = Math.max(1, Math.round(seconds / stepDt));
-    for (let i = 0; i < steps; i++) this.update(stepDt, origin);
+    for (let i = 0; i < steps; i++) this.update(stepDt, origin, attractors);
   }
 
-  update(dt: number, origin: Vec2): void {
+  update(dt: number, origin: Vec2, attractors?: Attractor[]): void {
     this.elapsed += dt;
-    this.stepParticles(dt, origin);
+    this.stepParticles(dt, origin, attractors);
     this.emit(dt, origin);
   }
 
@@ -72,7 +78,11 @@ export class Emitter {
   // Particle stepping
   // --------------------------------------------------------------------
 
-  private stepParticles(dt: number, origin: Vec2): void {
+  private stepParticles(
+    dt: number,
+    origin: Vec2,
+    attractors?: Attractor[],
+  ): void {
     const m = this.material;
     for (const p of this.particles) {
       if (p.life <= 0) continue;
@@ -115,6 +125,20 @@ export class Emitter {
       // Gravity.
       p.vx += m.gravity.x * dt;
       p.vy += m.gravity.y * dt;
+
+      // Attractors: inverse-ish falloff inside `radius`, zero outside.
+      if (attractors && attractors.length > 0) {
+        for (const a of attractors) {
+          const dx = a.position.x - p.x;
+          const dy = a.position.y - p.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 1 || dist > a.radius) continue;
+          const falloff = 1 - dist / a.radius;
+          const force = a.strength * falloff * falloff;
+          p.vx += (dx / dist) * force * dt;
+          p.vy += (dy / dist) * force * dt;
+        }
+      }
 
       // Damping.
       if (p.damping !== 0) {

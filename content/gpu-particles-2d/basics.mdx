@@ -1,0 +1,103 @@
+---
+title: "GPUParticles2D basics"
+group: "GPUParticles 2D"
+description: "The three things you need to spawn your first GPU particle effect — and the gotchas that keep it from rendering."
+---
+
+<Lede>
+  A working `GPUParticles2D` effect is a **node, a process material, and a texture** — in that order. Everything else in the inspector is tuning. This page walks through the minimum viable setup so the rest of the guide's pages can focus on the interesting knobs.
+</Lede>
+
+## The three ingredients
+
+<KeyPoints>
+  <KeyPoint title="The node" accent="cyan">
+    A `GPUParticles2D` node, placed anywhere in your scene. It's a 2D canvas node — use it just like a `Sprite2D`. The `emitting` property controls whether it's actively spawning particles.
+  </KeyPoint>
+  <KeyPoint title="The process material" accent="magenta">
+    A `ParticleProcessMaterial` resource that defines *how* particles move and look. Assign it to the node's `process_material` property. This is where all the motion, scale, color, and lifetime settings live.
+  </KeyPoint>
+</KeyPoints>
+
+The third ingredient is **a texture**. Without one, each particle renders as a single white pixel and your effect is invisible. Assign a PNG, WebP, or SVG to the node's `texture` property. For starters, a 32×32 soft white circle is the universal particle texture — it composes cleanly with any color and blend mode.
+
+## Setting it up in code
+
+```gdscript title="res://vfx/first_particle.gd"
+extends Node2D
+
+@onready var _emitter: GPUParticles2D = $Particles
+
+func _ready() -> void:
+    # 1. The node is already in the scene; grab a reference.
+    # 2. Assign a process material (created in the inspector or in code)
+    _emitter.process_material = preload("res://vfx/first_spark.tres")
+
+    # 3. Give it a texture
+    _emitter.texture = preload("res://vfx/particle_dot.png")
+
+    # Start emitting
+    _emitter.emitting = true
+```
+
+If you prefer the editor — and you usually should, since `ParticleProcessMaterial` has 40+ properties — **select the node, right-click `Process Material` in the inspector, and choose "New ParticleProcessMaterial."** Godot creates and binds the resource in one click.
+
+## What each property on the *node* does
+
+`GPUParticles2D` itself has a small set of node-level properties, distinct from the process material's properties:
+
+| Property | Purpose |
+|---|---|
+| `amount` | Max concurrent particles. Budget starts here. |
+| `lifetime` | Seconds each particle lives — matches `process_material.lifetime` if unset |
+| `emitting` | Currently running. Setting to `false` stops spawning but doesn't kill live particles. |
+| `one_shot` | Emit exactly `amount` particles once, then stop automatically. |
+| `explosiveness` | 0..1 — how *bursty* emission is. 0 spreads spawns evenly over `lifetime`; 1 dumps all particles at frame 0. |
+| `preprocess` | Seconds to "pre-simulate" before the first rendered frame. Useful for ambient effects that should look running already. |
+| `speed_scale` | Multiplies the simulation clock. 2.0 = double speed. |
+| `local_coords` | See [Coordinate spaces](/guide/foundations/coordinate-spaces). |
+| `fixed_fps` | Clamp simulation to a fixed tick rate. Leave at 0 (variable) unless you have determinism needs. |
+
+<Callout variant="info">
+  **`amount` is `amount_ratio` × capacity, not a target count.** The node allocates `amount` slots on the GPU and the process material's `amount_ratio` (4.2+) scales how many of those are actually active at runtime. This is how you fade a continuous effect in and out without recreating the particle buffer.
+</Callout>
+
+## The "my particles are invisible" checklist
+
+Before you tune anything, a rendering checklist that fixes 95% of first-time issues:
+
+1. **Is `emitting` set to `true`?** Even in the editor preview, if this flips back to `false` (common after a restart), nothing renders.
+2. **Is a `texture` assigned?** Default renders are single-pixel — effectively invisible on any non-black background.
+3. **Is the process material's `lifetime` > 0?** A `lifetime` of 0 kills particles on spawn.
+4. **Is the `scale_min`/`scale_max` > 0?** Zero-scale particles render invisibly.
+5. **Is the `modulate.a` of the node > 0?** Node alpha multiplies over particle alpha. If the parent control is at 0 opacity, so are your particles.
+
+<Callout variant="warn">
+  **Restart stops working after you edit properties.** Changing the process material in the editor while `emitting = true` can leave particles in a weird half-updated state. Call `restart()` in code (or hit the **Restart** button in the editor's particle preview bar) to reset the emission.
+</Callout>
+
+## One-shot vs continuous
+
+Two emission patterns cover almost everything:
+
+**Continuous** (`one_shot = false`) — for fire, rain, ambient dust, magic auras. Particles spawn indefinitely at a rate of `amount / lifetime`.
+
+**One-shot** (`one_shot = true`) — for explosions, pickup effects, impact bursts. Particles spawn exactly once, then the node stops. Re-trigger with `restart()`:
+
+```gdscript title="res://vfx/explosion_trigger.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    one_shot = true
+    emitting = false  # Don't start until we say so
+
+func boom() -> void:
+    restart()
+    # emitting is implicitly set to true by restart()
+```
+
+`explosiveness = 1.0` on a one-shot emitter gives you the *all-at-once* burst shape — every particle spawns on frame 1. Lower values stagger the burst across `lifetime * (1 - explosiveness)` seconds, for a more "sprayed" feel.
+
+## Mental model
+
+A `GPUParticles2D` node is a **spawner** — it describes a population at a position. A `ParticleProcessMaterial` is a **behavior sheet** — it describes how members of the population move, age, and look. One node + one process material = one kind of effect. Swap either and you swap the kind. That's the whole mental model for GPU particles in Godot.

@@ -1,0 +1,174 @@
+---
+title: "Particle shaders"
+group: "GPUParticles 3D"
+description: "Beyond ParticleProcessMaterial: custom particle shaders unlock per-particle math that the property sheet can't express."
+---
+
+<Lede>
+  `ParticleProcessMaterial` handles 95% of what most games need. The other 5% — **warping particles by noise, applying time-based color pulses, reading game state into per-particle behavior** — requires writing a custom particle shader. Godot 4.2's particle shader refactor made this dramatically more pleasant, and the entry cost is lower than you think.
+</Lede>
+
+## Two shader flavors
+
+Particle shaders come in two forms, written with `shader_type particles;`:
+
+- **Process shaders** — run *per particle per frame*. Assign to `process_material` in place of (or via) `ParticleProcessMaterial`. Control position, velocity, color, scale over life.
+- **Canvas/spatial material shaders** — the regular `canvas_item` or `spatial` shaders applied to the per-particle mesh or texture. Control how a single particle is *drawn*. Separate discussion; see Shader VFX section.
+
+This page is about **process shaders**. The top of the file always looks like:
+
+```glsl title="res://vfx/pulse_particles.gdshader"
+shader_type particles;
+
+void start() {
+    // Runs once per particle when it's born.
+    // Set initial position, velocity, color, custom data.
+}
+
+void process() {
+    // Runs every frame for every alive particle.
+    // Update position, velocity, transform, color.
+}
+```
+
+## The built-ins you'll use
+
+Godot exposes a set of per-particle variables in `start()` and `process()`:
+
+| Variable | Type | Purpose |
+|---|---|---|
+| `TRANSFORM` | `mat4` | Per-particle world transform. Assign to move/rotate/scale. |
+| `VELOCITY` | `vec3` | Current velocity vector. |
+| `COLOR` | `vec4` | Current color (RGBA). |
+| `CUSTOM` | `vec4` | The 4-float per-particle "custom data" channel. |
+| `LIFETIME` | `float` | Total lifetime of this particle. |
+| `TIME` | `float` | Global time since the emitter started. |
+| `DELTA` | `float` | Time since last `process()` call. |
+| `NUMBER` | `uint` | Per-particle unique index. |
+| `RESTART` | `bool` | True during the frame a particle is reborn. |
+| `ACTIVE` | `bool` | True if the particle is currently alive. |
+
+The full list is in the Godot docs under **Shading language → Particles** — these are the ones you'll reach for constantly.
+
+## Example: a noise-warped stream
+
+Particles whose motion is perturbed by a smooth noise field — classic "magical stream" effect:
+
+```glsl title="res://vfx/noise_warp.gdshader"
+shader_type particles;
+
+uniform float noise_scale : hint_range(0.1, 4.0) = 1.0;
+uniform float warp_strength : hint_range(0.0, 2.0) = 0.8;
+
+// Utility: rough sine-based 3D noise
+float noise3d(vec3 p) {
+    return sin(p.x * 2.13) * cos(p.y * 1.76) * sin(p.z * 2.03);
+}
+
+void start() {
+    // Spawn at origin (in local coords), fling upward
+    TRANSFORM[3].xyz = vec3(0.0);
+    VELOCITY = vec3(0.0, 2.0, 0.0);
+}
+
+void process() {
+    // Add noise-based lateral drift each frame
+    vec3 sample_pos = TRANSFORM[3].xyz * noise_scale + vec3(TIME);
+    float nx = noise3d(sample_pos);
+    float ny = noise3d(sample_pos + vec3(17.0, 0.0, 0.0));
+    float nz = noise3d(sample_pos + vec3(0.0, 23.0, 0.0));
+
+    VELOCITY.x += nx * warp_strength * DELTA * 3.0;
+    VELOCITY.z += nz * warp_strength * DELTA * 3.0;
+    VELOCITY.y += ny * warp_strength * DELTA * 0.5;
+
+    // Integrate position
+    TRANSFORM[3].xyz += VELOCITY * DELTA;
+}
+```
+
+You'd never get this wobble right with `linear_accel` and `damping` on the process material — it needs per-particle noise sampling, which is what a shader is for.
+
+## Assigning a shader-based process material
+
+In 4.2+, you can use a shader as a process material directly:
+
+```gdscript title="res://vfx/assign_shader_particles.gd"
+extends GPUParticles3D
+
+func _ready() -> void:
+    var shader := preload("res://vfx/noise_warp.gdshader")
+    var mat := ShaderMaterial.new()
+    mat.shader = shader
+    mat.set_shader_parameter("noise_scale", 1.2)
+    mat.set_shader_parameter("warp_strength", 0.6)
+    process_material = mat
+```
+
+`process_material` accepts either a `ParticleProcessMaterial` (the default GUI-editable resource) or a `ShaderMaterial` with a `shader_type particles` shader. Swap freely.
+
+## When to reach for a particle shader
+
+Three signals:
+
+<KeyPoints>
+  <KeyPoint title="The property sheet can't express it" accent="cyan">
+    You want noise-based motion, time-varying color pulses, per-particle game-state reads (enemy HP, player input), coordinate-space warping. If you find yourself stacking `linear_accel + radial_accel + tangential_accel + ...` to approximate something, the shader is cleaner.
+  </KeyPoint>
+  <KeyPoint title="You need per-particle uniforms" accent="magenta">
+    The `CUSTOM` channel lets you pass four floats per particle from GDScript via `emit_particle`. A shader lets you *use* those floats in motion or color logic. Drives gameplay-reactive particles.
+  </KeyPoint>
+</KeyPoints>
+
+Third: **performance**. A well-written particle shader can be *cheaper* than a `ParticleProcessMaterial` with many curves enabled, because curves involve texture reads and shader math can sometimes avoid them. If profiling points to the process material as a hotspot, rewriting as a shader is on the table.
+
+## Hybrid pattern — shader with process-material defaults
+
+You can start from Godot's built-in process material shader and extend it. In the inspector, right-click the process material and choose **Convert to ShaderMaterial** — Godot generates the equivalent shader code as a starting point. Then edit.
+
+This is usually the right way to reach particle shaders: build everything else with the property sheet, then convert + add the one custom behavior you need.
+
+<Callout variant="warn">
+  **Particle shaders don't auto-support `ParticleProcessMaterial` features.** Once you convert or write a custom shader, features like `damping_as_friction`, `amount_ratio`, `interp_to_end`, and the emission shape enums no longer apply — your shader is the source of truth for motion. You're either using the property sheet *or* a shader, not both layered. (The inherited shader gives you the property-sheet behavior as a starting point, but it's now your code.)
+</Callout>
+
+## Debugging particle shaders
+
+Three tricks:
+
+1. **Set `COLOR` to a debug value.** If your motion math is wrong, writing `COLOR = vec4(length(VELOCITY), 0.0, 0.0, 1.0)` turns each particle red by its speed. You see the numeric field as a visual map.
+2. **Use `CUSTOM.a` for intent flags.** Reserve `CUSTOM.a` as a per-particle "debug channel" — set it to 1.0 if something unusual happened, and color particles accordingly.
+3. **Shrink `amount` to 4-8 while iterating.** Easier to trace four particles than four hundred.
+
+## A pragmatic recipe — glowing trail with hue rotation
+
+```glsl title="res://vfx/glowing_trail.gdshader"
+shader_type particles;
+
+uniform sampler2D gradient : source_color;
+uniform float hue_speed : hint_range(0.0, 4.0) = 1.2;
+
+void process() {
+    // Use each particle's life progress (0..1) to sample the gradient
+    float life_t = 1.0 - (LIFETIME * TIME);
+    vec4 base = texture(gradient, vec2(life_t, 0.5));
+
+    // Add a global hue rotation over TIME so the whole trail shifts color
+    float hue = TIME * hue_speed + float(NUMBER) * 0.01;
+    float s = sin(hue);
+    float c = cos(hue);
+    mat3 rotate = mat3(
+        vec3(c + (1.0 - c) / 3.0, (1.0 - c) / 3.0 + s * 0.577, (1.0 - c) / 3.0 - s * 0.577),
+        vec3((1.0 - c) / 3.0 - s * 0.577, c + (1.0 - c) / 3.0, (1.0 - c) / 3.0 + s * 0.577),
+        vec3((1.0 - c) / 3.0 + s * 0.577, (1.0 - c) / 3.0 - s * 0.577, c + (1.0 - c) / 3.0)
+    );
+    COLOR.rgb = rotate * base.rgb;
+    COLOR.a = base.a;
+}
+```
+
+Per-particle hue rotation on top of a gradient — impossible with the property sheet, trivial in a shader.
+
+## Mental model
+
+`ParticleProcessMaterial` is a **configuration-driven particle system**. A particle shader is a **per-particle program** you can drop in when configuration runs out of expressiveness. Start with the material; graduate to a shader only when you've hit a real wall. Most games never need to. The games that do, need them badly — and this is how you write them.

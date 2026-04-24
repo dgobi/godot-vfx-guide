@@ -1,0 +1,122 @@
+---
+title: "Collision"
+group: "GPUParticles 2D"
+description: "GPU particles can bounce off the world — but the implementation is SDF-based, it has real costs, and half the time you'd do better faking it."
+---
+
+<Lede>
+  Unlike CPU particles, GPU particles **don't use physics collision shapes** — they can't query Godot's physics server in parallel for thousands of particles. Instead, Godot builds a signed-distance-field (SDF) representation of the world and lets particles bounce off that. This is fast, approximate, and entirely optional — and the trade-offs are worth understanding before you turn it on.
+</Lede>
+
+## Enabling collision
+
+Collision is opt-in per process material. Three knobs:
+
+```gdscript title="res://vfx/rain_collision.gd"
+var mat := ParticleProcessMaterial.new()
+
+# Turn on collision
+mat.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
+
+# What happens when a particle hits
+mat.collision_friction = 0.3  # 0 = slide, 1 = stop dead
+mat.collision_bounce = 0.4    # 0 = no bounce, 1 = full elastic bounce
+```
+
+Three `collision_mode` values:
+
+- **`COLLISION_DISABLED`** (default) — no collision, particles pass through everything
+- **`COLLISION_RIGID`** — particles reflect off colliders with the configured friction and bounce
+- **`COLLISION_HIDE_ON_CONTACT`** — particles disappear on impact. Great for "hits ground, vanishes" debris where you don't want a pile of resting particles
+
+## How collision actually works
+
+GPU particles collide with a **baked signed-distance field**, not with the game's `CollisionShape2D` nodes. The SDF is built from special collision-providing nodes:
+
+- **`GPUParticlesCollisionSphere2D`** — a spherical collider
+- **`GPUParticlesCollisionBox2D`** — an axis-aligned box
+- **`GPUParticlesCollisionSDF2D`** — computed from a texture (this is how you collide with a tilemap or an arbitrary shape)
+- **`GPUParticlesCollisionHeightField2D`** — for 2D surfaces with a clear "up" direction, derived from a heightmap
+
+These are **separate nodes from your gameplay colliders**. A `StaticBody2D` with a `CollisionShape2D` does *nothing* for GPU particles — the particle SDF is an entirely different system that happens to share the word "collision."
+
+<Callout variant="warn">
+  **This is the #1 newbie confusion with GPU collision.** If you're adding particle-collision nodes and the particles still pass through, double-check that you added `GPUParticlesCollision*2D` nodes (not regular collision shapes) and that the particles' `collision_mode` is not `COLLISION_DISABLED`.
+</Callout>
+
+## When to actually use it
+
+Collision is genuinely useful in three scenarios:
+
+1. **Rain or snow that should stop on hitting geometry.** Without collision, particles vanish by lifetime and you lose the "puddles forming" read. With collision + `HIDE_ON_CONTACT`, each drop visibly hits and disappears.
+2. **Debris from explosions that should pile up on the ground.** The rest state created by friction-heavy collision reads as "real debris" in a way that lifetime-based disappearance cannot.
+3. **Trailing sparks that should bounce off walls.** Muzzle flash tracers, rocket trails, magic projectiles — all benefit from a subtle bounce on nearby geometry.
+
+For everything else, **fake it**. A particle effect that never needs to interact with specific geometry — fire, smoke, auras, magic — doesn't benefit from collision, and the SDF build cost is real.
+
+## When to fake it instead
+
+Two techniques that look like collision but cost nothing:
+
+**Ground-plane particles**: if the particles only need to "stop" on a single y-coordinate (a floor), clamp lifetime or use a gravity + damping combination where the particles just happen to decelerate and fade around that y-value. No collision required.
+
+**Alpha-curve fade-on-contact**: author the `alpha_curve` so particles fade to 0 right at the moment they would hit a surface. If your effect is short-lived (< 1 second), the timing can be precise enough that the viewer reads it as impact.
+
+```gdscript title="res://vfx/faked_ground_rain.gd"
+# No collision node needed — rain just decelerates dramatically
+# once it reaches the "ground level" and fades out.
+var mat := ParticleProcessMaterial.new()
+mat.direction = Vector3(0, 1, 0)
+mat.initial_velocity_min = 260.0
+mat.initial_velocity_max = 300.0
+mat.gravity = Vector3(0, 160, 0)
+mat.damping_as_friction = true
+mat.damping_min = 3.0  # Strong friction — reads as "splash dampening"
+mat.damping_max = 5.0
+
+# Alpha curve: solid for most of life, hard cut at the end
+mat.alpha_curve = preload("res://vfx/curves/hard_fade.tres")
+```
+
+This *looks* like collision-at-a-ground-plane to the viewer, runs 10× cheaper, and doesn't require the SDF system.
+
+## Performance
+
+Collision costs scale with:
+
+- **Number of collision nodes in the scene.** Each one contributes to the baked SDF.
+- **Resolution of SDF-based colliders.** `GPUParticlesCollisionSDF2D` has a `resolution` property that trades fidelity for memory.
+- **Number of particles with collision enabled.** Every particle per frame samples the SDF.
+
+Budget:
+
+- 1-2 collision nodes per scene for gameplay effects: free.
+- 4-8 collision nodes with SDF-based shapes: noticeable on mid-range hardware.
+- 10+: expect frame cost, especially if particle counts are also high.
+
+The SDF is **rebuilt when colliders move**. Animating a `GPUParticlesCollisionBox2D` back and forth forces an SDF rebuild every frame — expensive. Keep collision nodes static when possible.
+
+<Callout variant="info">
+  **`collision_use_scale` is the shortcut for rolling debris.** On by default. Multiplies the effective collision radius of each particle by its scale so larger particles collide from their visible edge rather than their center. Turn it off for effects where you deliberately want overlap (bubbles popping up from below a surface, for instance).
+</Callout>
+
+## Collision + sub-emitters for splash effects
+
+Combining the two systems is where collision *really* pays off — a particle that hits something can trigger a child burst at the impact point:
+
+```gdscript title="res://vfx/rain_splash.gd"
+# Parent: rain, with collision enabled
+parent_mat.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
+parent_mat.collision_bounce = 0.0  # No bounce — particle dies on hit
+parent_mat.sub_emitter_mode = ParticleProcessMaterial.SUB_EMITTER_AT_COLLISION
+parent_mat.sub_emitter_amount_at_collision = 6  # Small splash per drop
+
+# Child: tiny water droplet burst at the impact point
+# (configured on a separate emitter node; see /guide/gpu-particles-2d/sub-emitters)
+```
+
+This is how you get the "rain actually splashing when it hits" feel without animating each raindrop individually.
+
+## Mental model
+
+GPU particle collision is a **separate physics lane** from your gameplay — it's fast because it's approximated, and cheap because it's baked. Reach for it when visible interaction with geometry makes the effect better (rain splashing, sparks bouncing, debris resting). Avoid it for anything that would work with alpha-curve tricks and good gravity tuning. The cheapest collision is the one you faked convincingly.

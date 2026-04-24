@@ -73,6 +73,23 @@ export interface EngineOptions {
   blendMode?: BlendMode;
   /** Emitter origin in CSS pixels relative to the canvas top-left. Defaults to canvas center. */
   origin?: Vec2;
+  /**
+   * Point attractors that pull particles toward (positive strength) or push
+   * them away (negative strength). Approximates Godot's GPUParticlesAttractor2D
+   * family without the SDF / vector-field options.
+   */
+  attractors?: Attractor[];
+}
+
+/**
+ * Inverse-square(ish) attractor: force falls off with distance inside `radius`
+ * and is zero outside. `strength` is roughly "pixels/sec² at unit distance."
+ * Negative strength repels.
+ */
+export interface Attractor {
+  position: Vec2;
+  radius: number;
+  strength: number;
 }
 
 export interface Particle {

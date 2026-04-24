@@ -1,0 +1,160 @@
+---
+title: "Trails in 2D"
+group: "GPUParticles 2D"
+description: "Flip one checkbox and every particle gets a connected ribbon behind it. It's cheap, it's dramatic, and it solves half of 'this moves but doesn't feel fast' problems."
+---
+
+<Lede>
+  Particle trails are a **built-in feature** of `GPUParticles2D`: enable `trail_enabled`, tune `trail_lifetime`, and every particle grows a connected ribbon mesh that follows it through space. The classic uses — comet tails, sword slashes, slipstreams, ribbony projectile paths — all come from this one property.
+</Lede>
+
+## Enabling trails
+
+Three properties drive the whole system:
+
+```gdscript title="res://vfx/comet_trail.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    trail_enabled = true
+    trail_lifetime = 0.3  # Seconds of history each trail shows
+    trail_sections = 8    # Number of mesh segments per trail
+
+    # Trails use a separate material — typically a CanvasItemMaterial
+    # with additive blend mode for the glow look
+    var trail_mat := CanvasItemMaterial.new()
+    trail_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = trail_mat
+```
+
+| Property | Effect |
+|---|---|
+| `trail_enabled` | Master switch. Off by default. |
+| `trail_lifetime` | Duration of the trailing history in seconds. Longer = longer ribbon. |
+| `trail_sections` | Mesh resolution along the trail. More sections = smoother curves, higher cost. |
+
+`trail_section_subdivisions` (optional) subdivides each segment further for smoother bezier-like interpolation. 1 is fine for most effects; bump to 2-3 if you see visible polygon flats in long curved trails.
+
+## Material comes from the node, not the trail
+
+A subtle point: there's no separate "trail material." The trail uses the same `material` (for the CanvasItem) and `texture` as the particle — it just maps the texture along the ribbon's length rather than as a sprite. This means the texture you use determines the trail's appearance:
+
+- **Solid color + alpha gradient** (e.g., white → transparent gradient PNG): classic comet tail
+- **Striped texture**: electric arcs, laser beams
+- **Noisy texture**: fire trails, smoke smears
+
+The ribbon UV runs `(0, 0)` at the leading edge to `(1, 1)` at the tail, so a horizontally-striped texture reads as **bands along the trail's length**.
+
+## Trails + particle lifetime interact
+
+<KeyPoints>
+  <KeyPoint title="`trail_lifetime`" accent="cyan">
+    How long the trail's history buffer holds past positions. **Cannot exceed `lifetime`** — a particle that lives 0.8s can't have a 2s trail.
+  </KeyPoint>
+  <KeyPoint title="`lifetime`" accent="magenta">
+    Particle life as normal. Acts as the upper bound on trail length, and decides when the particle (and its trail) vanishes.
+  </KeyPoint>
+</KeyPoints>
+
+Common mistake: setting `trail_lifetime = lifetime`. The trail's tail **ends** when the particle dies, so the ribbon collapses to a point at end-of-life. Keep `trail_lifetime` shorter than `lifetime` so trails have a visible steady state — `trail_lifetime = lifetime * 0.5` is a good starting ratio for motion-blur-ish feels.
+
+## Classic recipes
+
+### Sword slash
+
+One particle emitted per swing, with a short high-velocity trajectory:
+
+```gdscript title="res://vfx/sword_slash.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 1
+    one_shot = true
+    emitting = false
+    lifetime = 0.25
+
+    trail_enabled = true
+    trail_lifetime = 0.22
+    trail_sections = 12
+
+    # Texture: 128×16 white → transparent gradient
+    texture = preload("res://vfx/trail_gradient.png")
+
+    var mat := CanvasItemMaterial.new()
+    mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = mat
+
+    # Process material: fast-moving arc
+    process_material = preload("res://vfx/slash_process.tres")
+
+func swing() -> void:
+    restart()
+```
+
+One particle, one short life, one bright trail. The visual weight comes entirely from the ribbon, not from many particles.
+
+### Projectile ribbon
+
+Continuous emission where each particle is a short-lived trailing dot:
+
+```gdscript title="res://vfx/magic_bolt_trail.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 16
+    lifetime = 0.4
+    trail_enabled = true
+    trail_lifetime = 0.35
+    trail_sections = 6
+
+    # Process material: particles emit at the bolt's position, no velocity
+    # — they just sit there and trail with the parent's movement
+    process_material = preload("res://vfx/bolt_trail_process.tres")
+```
+
+Set `local_coords = false` so particles stay in world space when the projectile moves. The bolt's movement *becomes* the particles' velocity, and the trails paint its path behind it.
+
+### Speed lines (camera overlay)
+
+Trails at the camera layer with very high velocity and low opacity particles give you the "running fast" stripes without shaders:
+
+```gdscript title="res://vfx/speed_lines.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 32
+    lifetime = 0.3
+    trail_enabled = true
+    trail_lifetime = 0.25
+    trail_sections = 4  # Low sections — speed lines are straight
+
+    var mat := CanvasItemMaterial.new()
+    mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = mat
+```
+
+Configure the process material to emit from a wide ring around the camera and fly outward — you get the ring of radial streaks that signals speed in cartoons and anime fighting games.
+
+## Performance
+
+Each trail is a **mesh with `trail_sections × 2` vertices** (one rib per section × two sides of the ribbon). A 500-particle emitter with 8-section trails = 8,000 extra vertices per frame. This is fine on a GPU but not free — the default "trails off" path is literally drawing sprites, which is cheaper.
+
+Budget:
+
+- **Short trails (2-4 sections)** — visually similar to sprites, ~20% overhead. Use liberally.
+- **Medium trails (6-8 sections)** — ~2× the cost. Fine for hero effects.
+- **Long trails (12+ sections)** — significant. Budget like a particle effect in its own right.
+
+<Callout variant="warn">
+  **`trail_enabled = true` on a large `amount` emitter can chug.** If you need both high particle count and trails, consider splitting into two emitters: one with `amount = 32` and trails for the hero look, another with `amount = 500` and no trails for the bulk fill. Viewers can't tell the difference.
+</Callout>
+
+## Gotchas
+
+- **Trail texture must have transparency for the fade.** A fully-opaque trail texture renders as a solid ribbon with no tail. Use an alpha gradient (PNG with a gradient from opaque to transparent).
+- **`local_coords` still matters.** A sword swing wants `local_coords = true` so the trail tracks the arm. A flying projectile wants `false` so the trail stays in world space.
+- **Trails don't receive attractors.** Attractor forces apply to particle positions, not to trail history. If you bend the particle around an attractor, the trail's previous-frame positions don't retroactively bend — you get a curved trail with some visible lag.
+
+## Mental model
+
+A trail is a **ribbon painted behind each particle's path**, sampled from its recent history. You don't animate it — you configure the history buffer length and the mesh resolution, and the engine draws. One particle with a good trail looks like a dozen particles, at a fraction of the cost. For effects that *move* more than they *fill*, trails are almost always the right first tool.

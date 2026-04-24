@@ -1,0 +1,140 @@
+---
+title: "Sub-emitters"
+group: "GPUParticles 2D"
+description: "When a particle becomes another emitter — the recipe for fireworks, and the technique that turns single-stage effects into multi-stage ones."
+---
+
+import { SubEmitterDemo } from "@/components/demos/SubEmitterDemo";
+
+<Lede>
+  A sub-emitter is a **second particle effect that spawns at key moments in a parent particle's life** — usually its death. This is how you build fireworks (rocket climbs, then blooms), impact splashes (projectile hits, then splats), and birth sparkles (magic particle spawns with its own trail of smaller ones). One effect becomes two — with no scripting.
+</Lede>
+
+<DemoFrame label="SUB-EMITTERS">
+  <SubEmitterDemo />
+</DemoFrame>
+
+Switch modes and watch how the timing of the child burst shifts. `AT_END` fires when a parent particle ages out. `AT_COLLISION` fires on impact with a collider. `AT_START` fires alongside spawn.
+
+## The setup
+
+A sub-emitter is a **separate `GPUParticles2D` node** that you assign to the parent's `sub_emitter` property. The parent particle system manages it automatically — you don't add it to the scene tree manually:
+
+```gdscript title="res://vfx/firework_setup.gd"
+extends GPUParticles2D
+
+@onready var _burst_emitter: GPUParticles2D = $BurstEmitter
+
+func _ready() -> void:
+    # Configure the parent (the rocket trail)
+    amount = 1
+    lifetime = 1.2
+    process_material = preload("res://vfx/rocket_trail.tres")
+
+    # Configure the child burst
+    _burst_emitter.amount = 60
+    _burst_emitter.process_material = preload("res://vfx/flower_burst.tres")
+
+    # Wire them together
+    sub_emitter = _burst_emitter.get_path()
+    process_material.sub_emitter_mode = ParticleProcessMaterial.SUB_EMITTER_AT_END
+```
+
+Three pieces:
+
+1. A **parent** `GPUParticles2D` (the rocket).
+2. A **child** `GPUParticles2D` (the burst).
+3. The parent's `process_material.sub_emitter_mode` set to one of the SUB_EMITTER_* enum values, and its `sub_emitter` property pointing at the child node.
+
+## The three modes
+
+<KeyPoints>
+  <KeyPoint title="SUB_EMITTER_AT_END" accent="cyan">
+    The child fires **when a parent particle dies of old age**. Used for: fireworks, mortar bursts, homing projectiles that explode on timeout, seed particles that germinate into flowers.
+  </KeyPoint>
+  <KeyPoint title="SUB_EMITTER_AT_COLLISION" accent="magenta">
+    The child fires **when a parent particle hits a collider**. Requires the parent to have `collision_mode` enabled. Used for: impact splats, debris on wall-bounce, sparks from metal on stone.
+  </KeyPoint>
+</KeyPoints>
+
+And a third:
+
+- **`SUB_EMITTER_AT_START`** — child fires the moment each parent particle *spawns*. Less common in isolation; used for **layered looks** where you want a bright flash at the moment of birth alongside a slower main particle.
+
+The mode is set on the **process material**, not on the node, and you can change it at runtime:
+
+```gdscript title="res://vfx/switch_sub_emitter_mode.gd"
+# Collision mode for normal gameplay
+material.sub_emitter_mode = ParticleProcessMaterial.SUB_EMITTER_AT_COLLISION
+
+# When a boss triggers AoE, switch to at-end for a timeout-based effect
+material.sub_emitter_mode = ParticleProcessMaterial.SUB_EMITTER_AT_END
+```
+
+## The four companion properties
+
+Beyond `sub_emitter_mode`, four properties on the **process material** tune the child spawn:
+
+| Property | Effect |
+|---|---|
+| `sub_emitter_frequency` | Particles per second to spawn. For AT_START, this is an independent rate; for AT_END and AT_COLLISION it's a burst size. |
+| `sub_emitter_amount_at_end` | Burst count when a parent dies. 60 = "flower of 60 petals." |
+| `sub_emitter_amount_at_collision` | Burst count on collision. Usually smaller than at_end. |
+| `sub_emitter_keep_velocity` | If true, the child inherits the parent's velocity at spawn. Great for impact sprays. |
+
+The `keep_velocity` toggle is subtle but important. Without it, the child burst fires in its own material's direction — a rocket trail that ends with an upward-biased burst. With it, the child inherits the parent's velocity, so a particle that was moving right and hits a wall will splat *right* rather than straight up.
+
+## Fireworks in practice
+
+Full recipe:
+
+```gdscript title="res://vfx/firework.tscn.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    # Parent: one rocket that lives 1.2s, climbs upward with damping
+    amount = 1
+    one_shot = true
+    lifetime = 1.2
+    emitting = false
+
+    # The child emitter — placed as a child node in the scene
+    var burst := $Burst as GPUParticles2D
+    burst.amount = 72
+    burst.one_shot = true
+    burst.emitting = false
+    burst.process_material = preload("res://vfx/flower_burst.tres")
+
+    # Wire the relationship
+    sub_emitter = burst.get_path()
+
+    var mat := process_material as ParticleProcessMaterial
+    mat.sub_emitter_mode = ParticleProcessMaterial.SUB_EMITTER_AT_END
+    mat.sub_emitter_amount_at_end = 72
+
+func launch() -> void:
+    restart()
+```
+
+Call `launch()` once and you get:
+
+1. Rocket spawns at the emitter position.
+2. Rocket travels upward for 1.2 seconds with damping, arcing gently.
+3. At t=1.2s, the rocket dies. The child burst spawns 72 particles at the rocket's final position in a radial explosion.
+
+The child burst appears at the right place *because* sub-emitters spawn at the parent particle's position at the moment of the trigger — you don't have to track position manually.
+
+<Callout variant="tip">
+  **Use `local_coords = true` on the parent, whatever you need on the child.** The child inherits the parent's coordinate space for the *spawn position*, but after that it runs in its own process material's world. Make the child `local_coords = false` if you want the burst to stay put when the rocket's launcher moves around — otherwise the burst drags along with the launcher.
+</Callout>
+
+## Gotchas
+
+- **Performance compounds.** If the parent has `amount = 100` and the child spawns 60 per parent-death, you're looking at 6000 particles if the parent is on a short lifetime loop. Don't.
+- **Sub-emitter nodes must be children of the parent GPUParticles2D in the scene tree** — or at least findable via `NodePath`. Building them dynamically with `add_child()` from code is fine; just don't forget the wire-up.
+- **`AT_COLLISION` requires `collision_mode = COLLISION_RIGID` on the parent's process material.** Without collision enabled, the mode silently does nothing.
+- **Deep chains (parent → child → grandchild) are possible but rarely worth it.** Readers of a guide like this will be excited by the idea; in practice, a third level usually reads as visual noise rather than narrative.
+
+## Mental model
+
+A regular particle is a **word**. A sub-emitter is a **sentence** — a word that continues with more words after it. For effects that have a clear beginning-middle-end beat (a rocket that blooms, a hit that splats, a spawn that announces itself), sub-emitters let you compose the full beat in a single data-driven structure without writing any animation code. When the effect has only one beat, don't reach for sub-emitters — you'll overcomplicate it.

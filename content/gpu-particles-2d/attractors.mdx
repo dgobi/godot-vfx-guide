@@ -1,0 +1,142 @@
+---
+title: "Attractors"
+group: "GPUParticles 2D"
+description: "Drop a node in the scene and every particle in range bends toward or away from it. A lot of 'wait, how did they do that?' moments come down to this one feature."
+---
+
+import { AttractorDemo } from "@/components/demos/AttractorDemo";
+
+<Lede>
+  `GPUParticlesAttractor2D` and its siblings are **scene-tree nodes that exert forces on nearby particles**. You place one in the level, give it a strength, and every particle in range curves toward it (or away from it). No scripting, no state — physics happens automatically between the emitter and the attractor.
+</Lede>
+
+<DemoFrame label="INTERACTIVE ATTRACTOR">
+  <AttractorDemo />
+</DemoFrame>
+
+Drag the indicator around. Positive strength pulls the rain toward the attractor; negative strength pushes it away. Radius bounds the zone of influence — outside of it, particles behave normally.
+
+## The three attractor types
+
+Godot 4 ships three 2D attractor node types, each with the same core properties but a different shape of influence:
+
+<KeyPoints>
+  <KeyPoint title="GPUParticlesAttractorSphere2D" accent="cyan">
+    Spherical influence centered on the node's origin. The most common — use for black holes, gravity wells, vacuum pickups, player-seek bullets.
+  </KeyPoint>
+  <KeyPoint title="GPUParticlesAttractorBox2D" accent="magenta">
+    Axis-aligned rectangular influence. Useful when the attraction zone has a clear rectangular footprint — a river's current, a conveyor belt.
+  </KeyPoint>
+</KeyPoints>
+
+And a third: **`GPUParticlesAttractorVectorField2D`** — reads a texture as a 2D vector field and applies the vector at each pixel as a per-particle force. This is how professional 2D games build flowing water, wind currents, and turbulence without a physics engine. Building the vector field texture is its own craft; start with the `Sphere` and `Box` variants and graduate to vector fields when you need specific flow patterns.
+
+## Properties
+
+Every attractor node shares these:
+
+| Property | Effect |
+|---|---|
+| `strength` | Magnitude of the force. Positive pulls particles toward the attractor; negative pushes them away. Units are rough — tune by eye. |
+| `attenuation` | How fast the force falls off with distance. 0 = constant across the radius, 1 = linear falloff, higher = sharper falloff near the edge. |
+| `directionality` | 0 = radial (pull toward/away from center). >0 biases the force toward a specific direction regardless of particle position. |
+
+Plus shape-specific:
+
+- Sphere: `radius`
+- Box: `size`
+- Vector Field: `texture` + `size`
+
+## Setting up a pickup vacuum
+
+The canonical use case — a power-up that vacuums nearby coins:
+
+```gdscript title="res://vfx/pickup_vacuum.gd"
+extends Area2D
+
+@onready var _attractor: GPUParticlesAttractorSphere2D = $Attractor
+
+func _ready() -> void:
+    _attractor.radius = 120.0
+    _attractor.strength = 0.0  # Disabled until activated
+
+func activate_for(seconds: float = 3.0) -> void:
+    _attractor.strength = 400.0
+    var tween := create_tween()
+    tween.tween_interval(seconds)
+    tween.tween_property(_attractor, "strength", 0.0, 0.4)
+```
+
+Any `GPUParticles2D` effect — coin sparkles, collected-item trails, ambient dust — in the same scene will bend toward the attractor while it's active. The attractor **does not care which emitter the particles came from**. This is the feature that makes them composable: drop attractors in the world and all nearby effects gain physics reactivity for free.
+
+## Setting up a repulsor (shield bubble)
+
+Flip the strength sign:
+
+```gdscript title="res://vfx/shield_repulsor.gd"
+extends CharacterBody2D
+
+@onready var _shield: GPUParticlesAttractorSphere2D = $Shield
+
+func _ready() -> void:
+    _shield.radius = 64.0
+    _shield.strength = -800.0  # Negative = repel
+    _shield.attenuation = 2.0  # Sharp falloff at edge
+```
+
+Particles that cross into the shield's radius are kicked outward with a near-instantaneous force — useful for visual feedback that a shield is actually doing something, without needing per-particle collision logic.
+
+## Layering attractors
+
+Multiple attractors in a scene compose automatically — their force vectors are summed before being applied to each particle. This is how you build complex flows without any orchestration:
+
+- A **wind attractor** (box shape, directionality = 1 along +X, wide area) makes everything drift right
+- A **blackhole attractor** (sphere, strength = 1000) layered on top pulls particles in locally
+- A **shield repulsor** on the player pushes them away in a small radius
+
+Each actor in the scene contributes its own bias. The particles just do what the net force tells them.
+
+<Callout variant="tip">
+  **Turn attractors on/off with `strength`, not `visible`.** Setting an attractor's `visible = false` doesn't disable it — the force still applies. Use `strength = 0.0` to effectively disable without removing the node from the tree.
+</Callout>
+
+## Performance considerations
+
+Attractors are **per-pixel-cheap but per-attractor-linear**: each particle checks every attractor in the scene every frame. One attractor with 1,000 particles is nearly free. Ten attractors with 1,000 particles each (that's 10,000 force checks per particle-frame) starts showing on the GPU. Budget the number of attractors in a scene the way you'd budget particle emitters — keep the active count small, turn off ones outside the camera.
+
+<Callout variant="warn">
+  **Attractors affect every emitter in the same canvas layer — including ones you forgot about.** If your pause menu fades in over the gameplay canvas and the menu particles are bending weirdly, check whether a gameplay attractor is still active underneath. Move UI particles to a separate `CanvasLayer` so they're not influenced.
+</Callout>
+
+## The GDScript side of a coin magnet
+
+Putting it together — a full pickup magnet that activates on a key press, pulses for 2 seconds, and affects every coin sparkle in the level:
+
+```gdscript title="res://player/magnet.gd"
+extends Node2D
+
+@onready var _attractor: GPUParticlesAttractorSphere2D = $GPUParticlesAttractorSphere2D
+
+var _target_strength: float = 0.0
+
+func _ready() -> void:
+    _attractor.radius = 150.0
+    _attractor.attenuation = 1.0  # Linear falloff
+    _attractor.strength = 0.0
+
+func _process(delta: float) -> void:
+    # Smoothly lerp strength so toggling doesn't snap the particles
+    _attractor.strength = lerp(_attractor.strength, _target_strength, delta * 6.0)
+
+func _unhandled_input(event: InputEvent) -> void:
+    if event.is_action_pressed("magnet"):
+        _target_strength = 450.0
+    elif event.is_action_released("magnet"):
+        _target_strength = 0.0
+```
+
+Note the `lerp` — attractors with snap-toggled strength create visible "jerks" in in-flight particles, since their velocity suddenly recalculates. Ramping the strength over ~6 lerp-seconds fixes the jitter.
+
+## Mental model
+
+Attractors are **physics rules that live in the scene tree instead of in code**. The emitter doesn't know the attractor exists; the attractor doesn't know which emitters it affects. They meet in the GPU, where the force sum is applied to every particle in range. This decoupling is why they're so useful — you build effects in isolation, you build attractors in isolation, and they compose *through the world* rather than through your architecture.

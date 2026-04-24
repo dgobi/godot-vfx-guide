@@ -1,0 +1,180 @@
+---
+title: "Manual emission"
+group: "GPUParticles 2D"
+description: "When you need to spawn a particle exactly here, exactly now, with exactly these values — `emit_particle()` is your escape hatch from the process material's randomness."
+---
+
+<Lede>
+  The `ParticleProcessMaterial` is great for *populations* — "spawn particles in this shape, going this direction, within this velocity range." But sometimes you need **a specific particle** at **a specific position** with **specific velocity and color**. The `emit_particle()` method is Godot's answer to that need — deterministic, scripted, fully under your control.
+</Lede>
+
+## The method
+
+```gdscript title="res://vfx/manual_emit_basics.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    # For manual emission, usually turn off automatic emission
+    emitting = false
+    amount = 64  # Max concurrent manual particles
+
+func spawn_one(pos: Vector2, velocity: Vector2, color: Color) -> void:
+    # Build a Transform2D for the position
+    var xform := Transform2D.IDENTITY
+    xform.origin = pos
+
+    # emit_particle signature:
+    #   (xform, velocity, color, custom, flags)
+    emit_particle(xform, velocity, color, Color.WHITE, 0)
+```
+
+Five arguments:
+
+| Argument | Type | What it does |
+|---|---|---|
+| `xform` | `Transform2D` | The particle's initial world-space transform (position, rotation, scale). |
+| `velocity` | `Vector2` | Initial velocity vector, in world units per second. |
+| `color` | `Color` | Initial modulate color of the particle. Passed to the shader as `COLOR`. |
+| `custom` | `Color` | A 4-float "custom data" channel (`r, g, b, a`) accessible in the shader as `CUSTOM`. Think of it as "four floats you can pass per-particle." |
+| `flags` | `int` | Bitmask controlling which of the above actually override the process material's defaults. |
+
+The `flags` parameter is the trick to understanding manual emission — by default, all fields override, but you can selectively let the process material take over:
+
+```gdscript title="res://vfx/emit_flags.gd"
+# Use position and velocity from emit_particle(), but let the process
+# material handle color and custom
+emit_particle(
+    xform,
+    Vector2(0, -100),
+    Color.WHITE,  # Ignored
+    Color.WHITE,  # Ignored
+    GPUParticles2D.EMIT_FLAG_POSITION | GPUParticles2D.EMIT_FLAG_VELOCITY
+)
+
+# Use everything from emit_particle
+emit_particle(xform, velocity, color, custom, GPUParticles2D.EMIT_FLAG_POSITION
+    | GPUParticles2D.EMIT_FLAG_ROTATION_SCALE
+    | GPUParticles2D.EMIT_FLAG_VELOCITY
+    | GPUParticles2D.EMIT_FLAG_COLOR
+    | GPUParticles2D.EMIT_FLAG_CUSTOM)
+```
+
+Available flags: `EMIT_FLAG_POSITION`, `EMIT_FLAG_ROTATION_SCALE`, `EMIT_FLAG_VELOCITY`, `EMIT_FLAG_COLOR`, `EMIT_FLAG_CUSTOM`.
+
+## When to use it
+
+Three scenarios cover 95% of cases:
+
+<KeyPoints>
+  <KeyPoint title="Scripted effects" accent="cyan">
+    Anything where the position or timing is derived from **game state** rather than random sampling. Bullet impacts at exact hit points, damage numbers above a target, status-effect auras anchored to an enemy.
+  </KeyPoint>
+  <KeyPoint title="Replacing `Node2D` instances" accent="magenta">
+    Instead of instantiating a scene for each pickup sparkle, emit a manual particle at the pickup's position. Faster to spawn, cheaper to render, no per-instance overhead.
+  </KeyPoint>
+</KeyPoints>
+
+And a third:
+
+- **Procedural patterns** — emit particles in a Fibonacci spiral, along a parametric curve, or at the vertices of a generated shape. Anything that would require hand-crafted `emission_points` arrays becomes trivial with a loop + `emit_particle`.
+
+## A damage number spawner
+
+```gdscript title="res://vfx/damage_numbers.gd"
+extends GPUParticles2D
+
+@export var font_damage_scale := 1.0
+
+func _ready() -> void:
+    emitting = false
+    amount = 32
+    one_shot = false
+    lifetime = 1.2
+
+    # The process material handles gravity, damping, curves — consistent
+    # behavior for every number regardless of where it spawns
+    process_material = preload("res://vfx/damage_number_process.tres")
+
+func show_damage(amount: int, at: Vector2, is_crit: bool = false) -> void:
+    var xform := Transform2D.IDENTITY
+    xform.origin = at
+    xform = xform.scaled(Vector2.ONE * (1.5 if is_crit else 1.0))
+
+    var color := Color(1.0, 0.8, 0.1) if is_crit else Color.WHITE
+    # Pass damage amount as custom data (r, g, b, a — we use r for amount)
+    var custom := Color(float(amount) / 100.0, 0, 0, 0)
+
+    emit_particle(
+        xform,
+        Vector2(0, -80),  # Start flying upward
+        color,
+        custom,
+        GPUParticles2D.EMIT_FLAG_POSITION
+            | GPUParticles2D.EMIT_FLAG_ROTATION_SCALE
+            | GPUParticles2D.EMIT_FLAG_VELOCITY
+            | GPUParticles2D.EMIT_FLAG_COLOR
+            | GPUParticles2D.EMIT_FLAG_CUSTOM
+    )
+```
+
+A custom particle shader reads `CUSTOM.r` to decide how to render the number (or the damage numbers could just be separate sprites layered on each particle — depends on your budget for shader complexity).
+
+## Reading `custom` in a shader
+
+The `custom` argument is stored as a per-particle shader attribute:
+
+```glsl title="res://vfx/custom_read.gdshader"
+shader_type particles;
+
+void process() {
+    // CUSTOM was populated from the emit_particle() custom argument.
+    // In a process() shader, you can read per-particle constants from it.
+    // Example: use CUSTOM.r as a per-particle hue shift
+    float hue_shift = CUSTOM.r;
+    COLOR.rgb = rotate_hue(COLOR.rgb, hue_shift);
+}
+```
+
+Four floats per particle might not sound like much, but they're enough for most per-particle variation: damage magnitude, critical-hit flag, team color index, spawn time offset. See [Particle shaders](/guide/gpu-particles-3d/particle-shaders) for the full shader-side story.
+
+## Don't manually emit *everything*
+
+<Callout variant="warn">
+  **Manual emission is slower per-particle than process-material emission.** The process material runs on the GPU for all particles in parallel; `emit_particle()` is a CPU call that stages a single particle into the GPU buffer. For high-frequency effects (rain, fire, ambient auras), let the process material do the work. Reserve manual emission for one-offs, low-rate scripted spawns, and cases where position/color *must* be derived from game state.
+</Callout>
+
+A rule of thumb: if you're calling `emit_particle()` more than ~50 times per second, you're probably in the wrong tool. Either:
+
+- Configure the process material to do it with emission shapes + randomness, or
+- Use `emission_points` for a baked pattern, or
+- Use sub-emitters if the trigger is particle-death/collision
+
+## Coordinating with `emitting = false`
+
+Setting `emitting = false` on the node stops the process material's automatic emission but **doesn't prevent manual emission**. This is what you want — you can leave the node alone and drive it entirely with script:
+
+```gdscript title="res://vfx/fully_scripted_emitter.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    emitting = false
+    # The process material still governs how particles behave after emission,
+    # but no new particles spawn automatically. Every one comes from emit_particle.
+
+func fire_salvo(count: int) -> void:
+    for i in count:
+        var angle := deg_to_rad(randf_range(-30, 30))
+        var speed := randf_range(180, 240)
+        emit_particle(
+            global_transform,
+            Vector2(cos(angle), -sin(angle)) * speed,
+            Color.WHITE,
+            Color.WHITE,
+            GPUParticles2D.EMIT_FLAG_POSITION
+                | GPUParticles2D.EMIT_FLAG_VELOCITY
+        )
+```
+
+## Mental model
+
+The process material is a **factory** — you describe the product once and the factory builds many. `emit_particle()` is a **handcraft operation** — you describe each unit individually. Use the factory for ambient, populationy, generated effects; use the handcraft for scripted, stateful, specific ones. Mixing both on the same node is fine and common — let the factory run for the ambient particles and hand-emit the hero ones.

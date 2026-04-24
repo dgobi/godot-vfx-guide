@@ -1,0 +1,140 @@
+---
+title: "Lifetime, curves, gradients"
+group: "GPUParticles 2D"
+description: "Scale changes, alpha fades, color transitions — all driven by resources you assign to the process material. Master these and your particles stop looking static."
+---
+
+import { LifetimeCurveEditor } from "@/components/demos/LifetimeCurveEditor";
+
+<Lede>
+  A particle's **size, opacity, and color at any instant** are interpolated from *resources* you assign to the process material — `Curve` for scalars, `Gradient` for colors. Learning to shape these curves is what turns "uniformly shrinking dots" into "fire that actually looks like fire."
+</Lede>
+
+<DemoFrame label="CURVES & RAMPS">
+  <LifetimeCurveEditor />
+</DemoFrame>
+
+Pick any combination above and watch how a preset `scale_curve`, `alpha_curve`, and `color_ramp` change the feel of the same base emitter. Real editors let you hand-tune the control points; this demo uses a library of shapes to get you fluent with what *kinds* of curves give which feels.
+
+## The three controllable channels
+
+<KeyPoints>
+  <KeyPoint title="Scale and alpha — Curve resources" accent="cyan">
+    `scale_curve` and `alpha_curve` are `Curve` resources: a **float-valued function** mapping life progress (0..1) to a multiplier (0..1, or more for scale). You hand-draw the shape in the inspector's curve editor.
+  </KeyPoint>
+  <KeyPoint title="Color — Gradient resource" accent="magenta">
+    `color_ramp` is a `Gradient` resource: a **color-valued function** with stops at specific offsets. Stops interpolate linearly in RGB space between consecutive offsets.
+  </KeyPoint>
+</KeyPoints>
+
+These three channels run **independently**. An effect can stay the same size (flat scale curve) while fading (descending alpha) and shifting color (flame ramp). Combining them thoughtfully gives the effect a clear story — birth, peak, death — without complicated logic.
+
+## The five shapes that cover 90% of effects
+
+A short vocabulary of curve shapes you'll reuse forever:
+
+| Shape | Mental image | Good for |
+|---|---|---|
+| **Peak** | `_/‾\_` | Quick grow, hold, shrink. Poofs, hits, bright flashes. |
+| **Fade-out** | `‾\_` | Full at birth, decays to zero. Sparks, debris, smoke. |
+| **Ramp-in-out** | `_/‾\_` (symmetric) | Ease in, ease out. Generic "appear and disappear" curve. |
+| **Grow** | `_/‾` | Start tiny, grow to full. Shockwaves, expanding rings. |
+| **Pop-shrink** | `_/‾\\_` with overshoot | Fast spike past 1, settle back, fade. Stylized pop effects. |
+
+For `scale_curve` specifically, values above 1.0 are allowed — the curve is a **multiplier** on the `scale_min/max` range. A peak at 1.5 means "briefly 50% larger than the spawn size."
+
+<Callout variant="tip">
+  **Alpha almost always starts at 0.** A particle that pops into existence at full opacity reads as ugly even if you can't articulate why. Spend the first 5-10% of the curve ramping alpha up — your particles will suddenly feel *born* instead of *manifested*.
+</Callout>
+
+## Authoring curves in the editor
+
+When you click the curve resource slot in the inspector, Godot's **Curve Editor** opens inline. Controls:
+
+- **Click** on the curve to add a control point
+- **Drag** a point to move it
+- **Right-click** a point to set tangent behavior (linear / constant / smooth / bezier)
+- The two icons at the corner set the curve's **domain** (usually 0..1) and **range** (usually 0..1, but extend for scale curves that go above 1)
+
+The editor is fiddly at first. Two shortcuts help:
+
+1. **Save as a resource.** Click the floppy icon on the curve slot to save it as a `.tres` file in your project. Then the same curve can be assigned to multiple emitters.
+2. **Preload named curves.** Maintain a `res://vfx/curves/` folder with common shapes (`fade_out.tres`, `peak.tres`, etc.) and preload them in code when assembling a new effect.
+
+```gdscript title="res://vfx/curve_library.gd"
+# Share curves across every emitter in the project
+const CURVE_FADE_OUT := preload("res://vfx/curves/fade_out.tres")
+const CURVE_PEAK := preload("res://vfx/curves/peak.tres")
+const CURVE_RAMP_IN_OUT := preload("res://vfx/curves/ramp_in_out.tres")
+
+func build_fire_material() -> ParticleProcessMaterial:
+    var mat := ParticleProcessMaterial.new()
+    mat.scale_curve = CURVE_PEAK
+    mat.alpha_curve = CURVE_RAMP_IN_OUT
+    # ...rest of the material...
+    return mat
+```
+
+## Gradients for `color_ramp`
+
+A `Gradient` stores a list of `(offset, color)` stops. Interpolation is linear RGB between consecutive offsets. Four gradient patterns cover most cases:
+
+- **Single-hue fade** — white → target color → black/transparent. For flames, lasers, anything with a single dominant color.
+- **Two-color blend** — color A → color B. Magic (cyan → magenta), cold (white → blue), alien (green → purple).
+- **Three-stop story** — bright peak → midtone → dark death. Fires and embers.
+- **Four+ stop** — narrative curves. Heat going white-hot → orange → red → smoke-black.
+
+<Callout variant="info">
+  **Color interpolates in RGB by default — which is often ugly.** Godot's `Gradient` interpolates in RGB space, so `red → green` passes through muddy brown. If you're seeing gross mid-transitions in a two-color blend, add a **white or black intermediate stop** at the midpoint to "clean up" the interpolation path.
+</Callout>
+
+## The `initial_color_randomness` escape hatch
+
+Two particles with the same color ramp still look *identical*. Real-world particle systems have per-particle color variation. Godot 4.2+ adds `color_initial_ramp_randomness` which jitters each particle's *starting* offset into the ramp, giving natural-looking variation:
+
+```gdscript title="res://vfx/flame_with_variance.gd"
+# Every particle starts somewhere in the first 20% of the flame ramp,
+# then proceeds through the rest normally. Results in the "some hotter,
+# some cooler" look you expect from real fire.
+material.color_initial_ramp_randomness = 0.2
+```
+
+Use sparingly. High randomness destroys the effect's visual identity.
+
+## Putting it together — a fire material
+
+```gdscript title="res://vfx/fire_material.gd"
+var mat := ParticleProcessMaterial.new()
+
+# Emission: small box at the flame's base
+mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+mat.emission_box_extents = Vector3(8.0, 2.0, 0.0)
+
+# Direction: rise straight up with some spread
+mat.direction = Vector3(0, -1, 0)
+mat.spread = 20.0
+mat.initial_velocity_min = 40.0
+mat.initial_velocity_max = 90.0
+
+# Dynamics: light drift, air resistance
+mat.gravity = Vector3(0, -20, 0)  # Negative = rises
+mat.damping_as_friction = true
+mat.damping_min = 1.0
+mat.damping_max = 2.0
+
+# Appearance: PEAK scale, RAMP alpha, flame gradient
+mat.scale_min = 10.0
+mat.scale_max = 18.0
+mat.scale_curve = preload("res://vfx/curves/peak.tres")
+mat.alpha_curve = preload("res://vfx/curves/ramp_in_out.tres")
+mat.color_ramp = preload("res://vfx/gradients/flame.tres")
+
+# Lifetime
+mat.lifetime = 1.2
+```
+
+Four curves/gradients doing the expressive work; everything else is setup. That ratio is typical — the *look* of a particle effect lives in its curves.
+
+## Mental model
+
+Curves and gradients are the **personality** of a particle. Motion is the **physics**. You tune physics to make the particle go the right place; you tune curves to make it *feel* like the thing it's modeling. When an effect looks right mechanically but wrong emotionally, the answer is almost always in the curves — not the velocity.

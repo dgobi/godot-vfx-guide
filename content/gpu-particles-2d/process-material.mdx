@@ -1,0 +1,101 @@
+---
+title: "ParticleProcessMaterial"
+group: "GPUParticles 2D"
+description: "The forty-knob resource that drives every GPU particle in Godot. Here's how those knobs split into five groups you can actually keep in your head."
+---
+
+import { ParticlePlayground } from "@/components/demos/ParticlePlayground";
+
+<Lede>
+  `ParticleProcessMaterial` is the single resource that controls everything about how a particle moves and looks over its lifetime. It's **dense** — the inspector is long enough to hide entire sections on first scroll — but every property fits into one of **five groups**. Learn the groups, and the material stops feeling overwhelming.
+</Lede>
+
+<DemoFrame label="PARTICLE INSPECTOR">
+  <ParticlePlayground />
+</DemoFrame>
+
+Every slider above maps to a real Godot 4.6 `ParticleProcessMaterial` property. The **Copy as GDScript** button at the bottom emits the exact node construction code you'd paste into a Godot script.
+
+## The five groups
+
+<KeyPoints>
+  <KeyPoint title="Emission" accent="cyan">
+    **Where particles come from.** Shape (point / sphere / box / ring / directed / points) and shape-specific parameters like radius and extents.
+  </KeyPoint>
+  <KeyPoint title="Direction & velocity" accent="magenta">
+    **Which way they go, and how fast.** The `direction` vector, the `spread` cone around it, and the min/max `initial_velocity`.
+  </KeyPoint>
+</KeyPoints>
+
+Three more:
+
+- **Dynamics** — forces that act on particles in flight: gravity, damping, linear/radial/tangential acceleration, angular velocity. This is where "physics" lives.
+- **Appearance** — scale, color, alpha, and their lifetime curves. The visual identity of each particle.
+- **Lifetime** — how long particles live, how densely they spawn, and the 4.2+ additions that let you modulate all of that at runtime.
+
+## Emission
+
+The emission shape decides the initial **position** of each particle relative to the emitter. Shape-specific properties only take effect when the matching shape is selected — this trips up newcomers who change `emission_sphere_radius` while `emission_shape = BOX` and then wonder why nothing looks different.
+
+- `EMISSION_SHAPE_POINT` — all particles spawn at the emitter origin
+- `EMISSION_SHAPE_SPHERE` — uniform inside a circle of `emission_sphere_radius`
+- `EMISSION_SHAPE_BOX` — uniform inside a rectangle of `emission_box_extents`
+- `EMISSION_SHAPE_RING` — uniform inside a ring defined by `inner_radius` and `radius`
+- `EMISSION_SHAPE_DIRECTED_POINTS` — from a `PackedVector3Array` with per-point directions
+- `EMISSION_SHAPE_POINTS` — from a `PackedVector3Array` of positions
+
+The last two are unusual but powerful: you can bake an `emission_points` array from a Sprite2D's outline to spawn particles along a shape's silhouette. See [Emission shapes](/guide/gpu-particles-2d/emission-shapes) for examples.
+
+## Direction & velocity
+
+`direction` is a **Vector3** (yes, in 2D too — the Z axis is ignored in 2D rendering, but the vector type is the same as in 3D). Its magnitude doesn't matter — only the angle. Particles are then flung along that angle with a cone of **spread** (in degrees) that widens symmetrically around it.
+
+`initial_velocity_min` and `initial_velocity_max` define the range of launch speeds. If they're equal, every particle launches at exactly that speed. If min=0, some particles barely move.
+
+<Callout variant="tip">
+  **Spread = 360 makes direction irrelevant.** Sometimes that's what you want (omnidirectional explosions), in which case any direction vector works. Sometimes it's an accident — you set spread wide for variation but wanted a cone, and the effect ends up shapeless. Keep `spread ≤ 180` when direction matters.
+</Callout>
+
+## Dynamics
+
+Where Godot's particle system starts to feel like a physics engine:
+
+- **`gravity`** — constant acceleration applied to every particle. Often `(0, 98, 0)` in 3D to match real-world gravity, or `(0, 40-80, 0)` in 2D for a lighter feel. A negative `y` makes particles rise ("hot air").
+- **`damping_min` / `damping_max`** — particles lose velocity over time. `damping_as_friction` (added in 4.2) makes this a *linear multiplier* rather than a fixed subtraction, which feels more natural for most effects.
+- **`linear_accel`** — extra force along the particle's current velocity vector (speeds them up or slows them down along their own path).
+- **`radial_accel`** — force along the (particle − emitter) vector. Positive pushes outward, negative pulls inward.
+- **`tangential_accel`** — force perpendicular to radial, CCW positive. Spin particles around the emitter without using physics.
+- **`angular_velocity_min` / `_max`** — per-particle rotation speed in degrees/second. Purely visual rotation for textured particles.
+
+The three `accel` values combine cleanly. Radial + tangential together give you **swirls** (fire spiral, portal vortex). Pure tangential gives you **orbits**. Pure radial makes particles accelerate outward (explosion finale) or implode (black hole).
+
+<Callout variant="info">
+  **`damping_as_friction` (4.2+) matters more than you think.** The legacy damping subtracts a fixed speed per second — so a fast particle slows less (proportionally) than a slow one. That's fine for realistic debris but wrong for stylized effects where you want everything to *feel* the same decay. `damping_as_friction = true` multiplies velocity each frame, which feels linear to the eye and scales cleanly with `speed_scale`.
+</Callout>
+
+## Appearance
+
+Scale and color are handled separately because they have different semantics over a particle's life.
+
+- **`scale_min` / `scale_max`** — base size range at spawn, in pixels (2D) or world units (3D).
+- **`scale_curve`** — a Curve resource that multiplies the base scale as t goes from 0 to 1. Start small, grow, shrink — whatever shape you want. Most effects look right with a curve that peaks in the middle and ends at 0.
+- **`color_ramp`** — a Gradient resource that provides the color at each point in life. Great for flames (yellow → orange → red → black) or magic (cyan → white → purple).
+- **`alpha_curve`** — a Curve controlling alpha over life. Often **ease in, hold, ease out** — spawn invisible, become solid, fade away. Prevents the "particle popping into existence" look.
+
+## Lifetime
+
+The knobs that govern population dynamics rather than individual particles:
+
+- **`lifetime`** (also on the node) — seconds each particle lives.
+- **`amount_ratio`** (4.2+) — scales the effective particle count at runtime. A continuous rain effect at 1.0 is a downpour; at 0.2 it's a drizzle. **Useful for dynamic intensity without recreating the emitter.**
+- **`interp_to_end`** (4.2+) — a 0..1 value that accelerates each particle's late-life interpolation, "committing" them to their end state. 0 = off. Useful for effects where particles should decisively vanish rather than gently fade.
+
+The 4.2 additions are underused because most tutorials predate them. They're genuinely better than the tricks they replace.
+
+<Callout variant="warn">
+  **Changing `lifetime` mid-flight resets all particles.** Don't animate `lifetime` at runtime — use `amount_ratio` or `speed_scale` instead. Those modulate the population without flushing it.
+</Callout>
+
+## Mental model
+
+Think of `ParticleProcessMaterial` as a **production line for particles**: emission decides what comes off the conveyor, direction & velocity decides where each unit gets flung, dynamics is the physics they encounter, appearance is how they're painted at each stage of their journey, and lifetime governs how many are in flight. All five groups compose independently — tune one at a time, preview, repeat. The playground above exists so you don't have to ship a game to audition combinations.

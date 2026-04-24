@@ -1,0 +1,151 @@
+---
+title: "GPUParticles3D basics"
+group: "GPUParticles 3D"
+description: "Same process material, same vocabulary, different node. The 2D-to-3D switch is smaller than you think, but the gotchas are specific."
+---
+
+<Lede>
+  `GPUParticles3D` is the 3D sibling of `GPUParticles2D`. They share the same `ParticleProcessMaterial` resource, the same emission shapes, the same curves, the same sub-emitter model. The differences come down to **how particles are drawn** in a 3D scene and **which new axes matter** — and those are what this page is about.
+</Lede>
+
+## What's the same
+
+Almost everything about the process material transfers directly. If you've written one for a 2D effect, switching to 3D means:
+
+- Change the node type from `GPUParticles2D` to `GPUParticles3D`.
+- Re-interpret `direction.y` in 3D world space (Y is typically up, Z is forward-ish).
+- Decide how each particle is *rendered* — see below.
+
+## What's new: `draw_pass_1` through `draw_pass_4`
+
+A `GPUParticles3D` doesn't have a `texture` property. Instead, it has up to **four draw passes** — each one is a `Mesh` resource that gets drawn per particle:
+
+```gdscript title="res://vfx/embers_3d.gd"
+extends GPUParticles3D
+
+func _ready() -> void:
+    # A QuadMesh with a fiery texture — classic billboard embers
+    var mesh := QuadMesh.new()
+    mesh.size = Vector2(0.2, 0.2)
+    var mat := StandardMaterial3D.new()
+    mat.albedo_texture = preload("res://vfx/ember_spark.png")
+    mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+    mesh.material = mat
+    draw_pass_1 = mesh
+```
+
+Most 3D particle effects use a single `QuadMesh` (flat billboarded quad) in pass 1 with a textured material. The other three passes are for compound effects — e.g., pass 1 is the core fire, pass 2 is the glow halo, pass 3 is the smoke.
+
+<Callout variant="tip">
+  **Billboard mode matters more than the texture.** A particle with `BILLBOARD_ENABLED` always faces the camera — reads as "flat sprite in 3D space." A particle without it keeps its mesh's orientation — reads as "physical object in flight" (useful for debris, chunks, leaves). Most glowing effects want billboarded; most physical effects don't.
+</Callout>
+
+## Emission shapes in 3D
+
+The same enum values exist, with 3D interpretations:
+
+- `EMISSION_SHAPE_POINT` — origin only
+- `EMISSION_SHAPE_SPHERE` — inside a **sphere** (not a disc as in 2D)
+- `EMISSION_SHAPE_BOX` — inside a **3D box** with full `emission_box_extents`
+- `EMISSION_SHAPE_RING` — a **torus** around `emission_ring_axis` with inner and outer radii
+- `EMISSION_SHAPE_POINTS` / `DIRECTED_POINTS` — positions from `emission_points`, sampled from a `MeshInstance3D` or hand-built
+
+The 2D-to-3D jump here changes ring emission dramatically: a 2D ring is a flat annulus; a 3D ring is a **torus oriented along `emission_ring_axis`**. This is ideal for magic circles on the ground (set `emission_ring_axis = Vector3.UP`) or for shield bubbles around a character (any axis).
+
+## Direction in 3D
+
+The `direction` vector is a full 3D vector. `spread` still applies — it's now a **cone** around the direction axis. One new property joins it:
+
+- `flatness` — at 1.0, forces the spread to happen on a flat plane perpendicular to `direction`. At 0.0 (default), the spread is full 3D conical.
+
+`flatness = 1.0` is how you do **fountains that shoot up and fan outward in a flat ring** (rather than conical). It's also the knob behind "magic circles that erupt flat along the ground plane."
+
+## Process material properties that matter more in 3D
+
+Some properties that are cosmetic in 2D become structural in 3D:
+
+- **`gravity.z`** — in 2D, z is ignored. In 3D, you can have particles drift on all three axes.
+- **`emission_ring_axis`** — the axis the ring is oriented around. In 2D this is ignored; in 3D it decides whether the ring lies flat on the ground or stands vertically.
+- **`scale_over_velocity_curve`** — scales particles based on their current speed. Especially useful in 3D for distance-based stretching (long thin particles when moving fast, round when slow).
+
+## Rendering issues unique to 3D
+
+Three gotchas that don't exist in 2D:
+
+### Z-fighting and transparency sort
+
+3D transparent particles are **painter's-algorithm sorted** within a single emitter, but multiple transparent emitters can sort-fight each other. You'll see flicker when two emitters overlap at the camera's viewpoint. Solutions:
+
+- Set a `sorting_offset` on each emitter to hint the sort order
+- Use additive blend mode for overlapping effects (additive doesn't need back-to-front sort)
+- Combine effects into a single emitter if possible
+
+### Billboard orientation on VR cameras
+
+`BILLBOARD_ENABLED` works per-camera. In VR or split-screen, billboards still face the *active* camera — which can look wrong in the peripheral view. For VR specifically, use `BILLBOARD_FIXED_Y` (which only billboards around the up axis) instead of full billboarding.
+
+### Particle clipping on near-plane
+
+Large particles that intersect the camera's near plane get visibly clipped — a clean diagonal line where the particle meets the view frustum. Keep scales modest or use a particle shader to discard pixels near the camera.
+
+## Draw order with AA
+
+Godot 4's 3D renderer uses **temporal anti-aliasing** (TAA) by default on the forward+ renderer. TAA can make fast-moving particles smear. For clean fast particles:
+
+- Disable TAA per-viewport if the scene is particle-heavy (`viewport.use_taa = false`)
+- Or set particles' `fixed_fps` so they step in discrete frames that TAA can lock onto
+
+<Callout variant="warn">
+  **`visibility_aabb` is not auto-computed in 3D.** If your particles move far from the emitter's origin, they'll get culled from view even when they should be visible. See [Visibility & culling](/guide/gpu-particles-3d/visibility-culling) for the full story — but as a teaser, you either expand `visibility_aabb` manually or enable the "Generate AABB" editor option.
+</Callout>
+
+## A starter 3D emitter
+
+End-to-end minimal ember effect:
+
+```gdscript title="res://vfx/campfire_embers.gd"
+extends GPUParticles3D
+
+func _ready() -> void:
+    amount = 40
+    lifetime = 2.0
+    preprocess = 1.5
+
+    # Process material: upward with small spread
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+    mat.emission_sphere_radius = 0.12
+    mat.direction = Vector3(0, 1, 0)
+    mat.spread = 15.0
+    mat.flatness = 0.0
+    mat.initial_velocity_min = 0.8
+    mat.initial_velocity_max = 1.4
+    mat.gravity = Vector3(0, -0.5, 0)  # Slight downward drift
+    mat.damping_as_friction = true
+    mat.damping_min = 0.6
+    mat.damping_max = 1.2
+    mat.scale_min = 0.05
+    mat.scale_max = 0.08
+    mat.scale_curve = preload("res://vfx/curves/peak.tres")
+    mat.color_ramp = preload("res://vfx/gradients/ember.tres")
+    mat.alpha_curve = preload("res://vfx/curves/ramp_in_out.tres")
+    process_material = mat
+
+    # Draw pass: a billboarded quad with an ember texture
+    var quad := QuadMesh.new()
+    quad.size = Vector2(0.2, 0.2)
+    var quad_mat := StandardMaterial3D.new()
+    quad_mat.albedo_texture = preload("res://vfx/ember.png")
+    quad_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    quad_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    quad_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+    quad_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+    quad.material = quad_mat
+    draw_pass_1 = quad
+```
+
+## Mental model
+
+`GPUParticles3D` is `GPUParticles2D` with **three axes and four draw passes**. The vocabulary you learned for 2D carries over; the additional complexity is really just "which meshes draw per particle" and "which direction does the coordinate space face." Once you've set up one working 3D emitter, the rest is variation on a theme.

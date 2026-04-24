@@ -1,0 +1,120 @@
+---
+title: "Visibility & culling"
+group: "GPUParticles 3D"
+description: "The AABB trap: the reason your particles vanish when you move the camera, and the three-step fix that takes twenty seconds."
+---
+
+<Lede>
+  `GPUParticles3D` uses a **visibility AABB** (axis-aligned bounding box) to decide whether to simulate and render. If the AABB doesn't contain where particles actually end up, they silently vanish when the emitter's anchor leaves the view — even though the particles themselves should still be visible. This page is about setting the AABB correctly, once, and never thinking about it again.
+</Lede>
+
+## Why AABBs exist
+
+Godot needs to know, cheaply, whether to process a particle emitter at all. Running the full particle simulation for every emitter in a 100-emitter scene is wasteful if 80 of them are off-camera. The engine uses a bounding box as a **cheap hull test** — if the box doesn't intersect the view frustum, skip the emitter entirely.
+
+This is essential for performance. It's also the source of the most common 3D particle bug.
+
+## The default AABB is tiny
+
+A fresh `GPUParticles3D` has a default `visibility_aabb` of roughly a 1-meter box around its origin. This works fine if your particles stay close to the emitter. It **fails silently** if your particles fly off — a rocket trail that climbs 20 meters vertically has its particles at y=20, but the AABB only covers y=0.5 to y=0.5. The rocket emitter is off-screen → AABB culls the whole thing → the climbing trail disappears.
+
+Symptom: **particles vanish when the camera moves even slightly**, or **show up in the editor but not in a built game**.
+
+## The three ways to fix it
+
+### 1. Generate AABB in the editor (recommended)
+
+Select the `GPUParticles3D` in the scene. In the top toolbar, click **GPUParticles3D → Generate Visibility AABB**. Godot runs the simulation for a few seconds at preview speed and computes a bounding box that contains every position the particles reached. Assigns it to `visibility_aabb`.
+
+Rerun this anytime you change the emitter's velocity, lifetime, or gravity. It only takes a couple seconds.
+
+### 2. Set `visibility_aabb` manually
+
+For procedural or runtime-changing emitters, set the AABB explicitly:
+
+```gdscript title="res://vfx/explicit_aabb.gd"
+extends GPUParticles3D
+
+func _ready() -> void:
+    # Particles launch up from origin and drift as high as 30m, wide as 10m
+    visibility_aabb = AABB(
+        Vector3(-5, 0, -5),   # position
+        Vector3(10, 30, 10)   # size
+    )
+```
+
+The AABB is in **local coordinates**. If `local_coords = false`, Godot transforms it to world space each frame.
+
+### 3. Enable "Always Visible"
+
+As a last resort, there's a `visibility_aabb` override via setting the AABB to huge values. A simpler technique: set the `GPUParticles3D` inside a `VisibleOnScreenNotifier3D` set to the same AABB, and disable/enable processing based on its signals.
+
+Or, for development: set `visibility_aabb.size = Vector3(1000, 1000, 1000)`. Particles will always simulate, which is fine for testing. Shrink the AABB before shipping.
+
+## Visibility when `local_coords = false`
+
+When particles live in world space (`local_coords = false`), the AABB is **the world-space region** particles might occupy, not a local box around the emitter. This is crucial for trailing effects:
+
+```gdscript title="res://vfx/world_space_aabb.gd"
+extends GPUParticles3D
+
+func _ready() -> void:
+    local_coords = false  # Particles stay in world when emitter moves
+
+    # A large world-space AABB covering the emitter's expected path.
+    # Since particles drift wherever the rocket's been, the box needs to
+    # enclose the whole trajectory.
+    visibility_aabb = AABB(
+        Vector3(-50, -2, -50),
+        Vector3(100, 100, 100)
+    )
+```
+
+Too-small world-space AABBs produce the "trail disappears as the rocket flies" bug, because the particles fell out of the bounding region.
+
+## `VisibilityRange` for LOD
+
+Godot 4 has a visibility-range system (`VisibilityRange` settings on any `VisualInstance3D`) that's orthogonal to AABB culling. It's based on **camera distance**:
+
+```gdscript title="res://vfx/lod_particles.gd"
+extends GPUParticles3D
+
+func _ready() -> void:
+    # Show at full detail < 20m from camera
+    visibility_range_begin = 0.0
+    visibility_range_begin_margin = 2.0
+
+    # Hide completely beyond 40m
+    visibility_range_end = 40.0
+    visibility_range_end_margin = 5.0
+
+    # Crossfade between the bands rather than pop
+    visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+```
+
+Particles on distant objects (campfire across the level, NPC accessory auras, background dust) are prime candidates for range-based culling. At 60m away, your player cannot see individual ember particles anyway — just cull them.
+
+## Combining AABB and range
+
+The two systems compose. A particle effect is simulated and rendered if:
+
+1. The `visibility_aabb` intersects the camera frustum, **and**
+2. The object is within `visibility_range_begin..visibility_range_end` meters of the camera
+
+If either fails, the effect is culled. You can be conservative on both — large AABB for correctness, short visibility range for perf.
+
+## Debugging culling issues
+
+Three tools:
+
+1. **Enable "Debug → Visible Collision Shapes"** — shows AABBs in the editor as wireframe cubes. Quickly spot emitters with too-small bounds.
+2. **Toggle emitters one by one** in a broken scene — disable everything, re-enable until the invisible one shows up.
+3. **Print the AABB in `_ready()`** — `print(visibility_aabb)` gives you the current extent. If it's smaller than expected, the generation step didn't run or ran with the wrong parameters.
+
+<Callout variant="warn">
+  **Particles moved by attractors or wind extend beyond the AABB.** If you add attractors to a scene with pre-generated AABBs, regenerate — the attractors may push particles far outside the original box. Same for gravity changes, speed scaling, and sub-emitter placements.
+</Callout>
+
+## Mental model
+
+The visibility AABB is Godot saying "please tell me roughly how far your particles can go." It's not a physical barrier — particles don't stop at the AABB's edge. It's a **hint used for culling** that answers "is this effect relevant right now?" Make the hint generous enough to cover every particle's peak extent, and the engine handles the rest. Forget the hint, and your particles will play peek-a-boo with the camera for reasons that look like bugs but are really broken contracts.
