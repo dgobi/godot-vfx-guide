@@ -1,0 +1,122 @@
+---
+title: "Smoke"
+group: "Particle Recipes"
+description: "Fire that gave up. Low velocity, long lifetime, dense opacity curve."
+---
+
+import { RecipePreview } from "@/components/recipes/RecipePreview";
+
+<Lede>
+  Smoke is **fire that gave up**. Low velocity, long lifetime, dense opacity. Particles grow large and drift, barely pulled upward, tinting from gray to nearly-black as they fade. The whole effect is *slow* — triple the duration of fire, half the velocity, quadruple the scale.
+</Lede>
+
+<RecipeCard
+  label="Smoke"
+  parameters={[
+    { key: "amount", value: "70" },
+    { key: "lifetime", value: "3.2s" },
+    { key: "velocity", value: "16–44" },
+    { key: "gravity.y", value: "-8 (slow rise)" },
+    { key: "blend_mode", value: "Mix" },
+  ]}
+>
+  <RecipePreview
+    blendMode="normal"
+    emitter={{
+      amount: 70,
+      lifetime: 3.2,
+      oneShot: false,
+      explosiveness: 0,
+      preprocess: 2.5,
+      material: {
+        emissionShape: "box",
+        emissionBoxExtents: { x: 12, y: 2 },
+        direction: { x: 0, y: -1 },
+        spread: 25,
+        initialVelocity: { min: 16, max: 44 },
+        gravity: { x: 0, y: -8 },
+        damping: { min: 0.1, max: 0.3 },
+        dampingAsFriction: true,
+        angularVelocity: { min: -20, max: 20 },
+        linearAccel: { min: 0, max: 0 },
+        radialAccel: { min: 0, max: 0 },
+        tangentialAccel: { min: 0, max: 0 },
+        scale: { min: 14, max: 24 },
+        scaleCurve: [0.3, 0.6, 0.9, 1, 1.1],
+        alphaCurve: [0, 0.5, 0.7, 0.4, 0],
+        colorRamp: [
+          { offset: 0, color: "#9ea3b3" },
+          { offset: 0.5, color: "#4a4e5e" },
+          { offset: 1, color: "#1a1c24" },
+        ],
+        lifetime: 3.2,
+        amountRatio: 1,
+        interpToEnd: 0,
+      },
+    }}
+  />
+</RecipeCard>
+
+## What makes smoke look like smoke
+
+Five knobs:
+
+1. **Long lifetime** (3.2s) — smoke lingers. Shorter and it reads as puffs; longer still and it overlaps too densely.
+2. **Slow initial velocity** (16–44) — smoke is *carried*, not *thrown*. Almost no kinetic energy at spawn.
+3. **Grow-only scale curve** — particles expand monotonically across life. Never shrink; smoke doesn't get smaller, it gets thinner.
+4. **Normal (Mix) blend mode** — the only recipe in this guide that **doesn't** use additive. Smoke occludes background, not adds to it. The gradient carries it from visible gray to nearly-invisible.
+5. **Angular velocity `±20°/sec`** — each particle slowly rotates. Without this, smoke reads as flat blobs; with it, the eye catches micro-detail.
+
+## GDScript
+
+```gdscript title="res://vfx/smoke.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 70
+    lifetime = 3.2
+    preprocess = 2.5  # Ambient smoke should look already-drifting
+    emitting = true
+
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+    mat.emission_box_extents = Vector3(12, 2, 0)
+
+    mat.direction = Vector3(0, -1, 0)
+    mat.spread = 25.0
+    mat.initial_velocity_min = 16.0
+    mat.initial_velocity_max = 44.0
+
+    mat.gravity = Vector3(0, -8, 0)  # Barely-there lift
+    mat.damping_as_friction = true
+    mat.damping_min = 0.1
+    mat.damping_max = 0.3
+    mat.angular_velocity_min = -20.0
+    mat.angular_velocity_max = 20.0
+
+    mat.scale_min = 1.4
+    mat.scale_max = 2.4
+    mat.scale_curve = preload("res://vfx/curves/grow.tres")
+    mat.alpha_curve = preload("res://vfx/curves/smoke_alpha.tres")
+    mat.color_ramp = preload("res://vfx/gradients/smoke.tres")
+
+    process_material = mat
+    texture = preload("res://vfx/smoke_puff.png")
+
+    # Mix mode — smoke occludes, it doesn't glow
+    var cm := CanvasItemMaterial.new()
+    cm.blend_mode = CanvasItemMaterial.BLEND_MODE_MIX
+    material = cm
+```
+
+## Variations
+
+**Steam (pale, fast):** color gradient pure white → transparent, `velocity` up to 60–90, shorter lifetime 1.8s. Same physics, faster dissipation.
+
+**Chimney smoke (heavy, slow):** `amount` to 40, `lifetime` to 4.5s, darker color gradient. Add a gentle wind by setting `linear_accel_min = 10, max = 20` so it drifts sideways as it rises.
+
+**Toxic gas (green, lingering):** swap the gradient to pale green → dark olive. Drop velocity further to 8-20. Use it in a flat horizontal box near ground level — toxic gas hugs the ground rather than rising.
+
+## Mental model
+
+Smoke is **particles that expand faster than they move**. Unlike fire (narrow → wide as it climbs), smoke is wide from the start and keeps growing. The grow-curve is doing the heavy lifting; the velocity is just there to make sure it doesn't sit still. If you find yourself reaching for high velocity and tight damping, you're not making smoke — you're making *dust*.

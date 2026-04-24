@@ -1,0 +1,120 @@
+---
+title: "Fire"
+group: "Particle Recipes"
+description: "Narrow at the base, wide at the top. Model heat, not physics."
+---
+
+import { RecipePreview } from "@/components/recipes/RecipePreview";
+
+<Lede>
+  Fire is **upward motion with color decay**. Particles rise because they're hot — the air above is cooler, the convection pulls them up and out. Good fire VFX models that *heat*, not realistic physics. Narrow at the base, wide at the top, bright for a fraction of a second, then gone.
+</Lede>
+
+<RecipeCard
+  label="Fire"
+  parameters={[
+    { key: "emission", value: "box(28, 3)" },
+    { key: "direction", value: "up" },
+    { key: "spread", value: "15°" },
+    { key: "gravity.y", value: "-30 (rises)" },
+    { key: "lifetime", value: "1.1s" },
+  ]}
+>
+  <RecipePreview
+    emitter={{
+      amount: 140,
+      lifetime: 1.1,
+      oneShot: false,
+      explosiveness: 0,
+      preprocess: 1.2,
+      material: {
+        emissionShape: "box",
+        emissionBoxExtents: { x: 28, y: 3 },
+        direction: { x: 0, y: -1 },
+        spread: 15,
+        initialVelocity: { min: 60, max: 120 },
+        gravity: { x: 0, y: -30 },
+        damping: { min: 0.4, max: 0.8 },
+        dampingAsFriction: true,
+        angularVelocity: { min: 0, max: 0 },
+        linearAccel: { min: 0, max: 0 },
+        radialAccel: { min: 0, max: 0 },
+        tangentialAccel: { min: 0, max: 0 },
+        scale: { min: 14, max: 20 },
+        scaleCurve: [0.4, 0.9, 1, 0.7, 0],
+        alphaCurve: [0, 0.9, 1, 0.5, 0],
+        colorRamp: [
+          { offset: 0, color: "#fff2a6" },
+          { offset: 0.3, color: "#ff8800" },
+          { offset: 0.7, color: "#c21f00" },
+          { offset: 1, color: "#1a0300" },
+        ],
+        lifetime: 1.1,
+        amountRatio: 1,
+        interpToEnd: 0,
+      },
+    }}
+  />
+</RecipeCard>
+
+## What makes it feel like fire
+
+Five parameters that do the expressive work:
+
+1. **Thin wide box base** (`extents x = 28, y = 3`) — flame has a visible *bed*, not a point source. Too narrow and it reads as a candle; too tall and it reads as a column of smoke.
+2. **Narrow upward direction** (`spread = 15°`) — flames don't radiate; they stream. Keep spread under 30° or it loses the flame shape.
+3. **Negative gravity** (`gravity.y = -30`) — this is the trick. Real fire rises because of convection, and negative gravity is the simplest faithful model. Don't use positive gravity and fight it with velocity.
+4. **Peak scale curve** — particles grow as they rise (heat expanding), then shrink as they cool. Scale = `0.4 → 0.9 → 1.0 → 0.7 → 0` over life.
+5. **Color ramp yellow → orange → red → dark** — the *cooling* of combustion. The dark end is what sells "dying ember" at the tip of the flame.
+
+## GDScript
+
+```gdscript title="res://vfx/fire.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 140
+    lifetime = 1.1
+    preprocess = 1.2  # Looks like it's been burning
+    emitting = true
+
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+    mat.emission_box_extents = Vector3(28, 3, 0)
+
+    mat.direction = Vector3(0, -1, 0)
+    mat.spread = 15.0
+    mat.initial_velocity_min = 60.0
+    mat.initial_velocity_max = 120.0
+
+    # Convection: negative gravity pulls flame upward
+    mat.gravity = Vector3(0, -30, 0)
+    mat.damping_as_friction = true
+    mat.damping_min = 0.4
+    mat.damping_max = 0.8
+
+    mat.scale_min = 1.4
+    mat.scale_max = 2.0
+    mat.scale_curve = preload("res://vfx/curves/peak.tres")
+    mat.alpha_curve = preload("res://vfx/curves/flame_alpha.tres")
+    mat.color_ramp = preload("res://vfx/gradients/flame.tres")
+
+    process_material = mat
+    texture = preload("res://vfx/flame_particle.png")
+
+    var cm := CanvasItemMaterial.new()
+    cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = cm
+```
+
+## Variations
+
+**Bonfire (bigger):** box extents to `(60, 4)`, `amount` to 260, `velocity_max` to 180. Add a second emitter for orange embers rising slowly overhead with longer lifetime.
+
+**Candle (smaller, calmer):** box to `(3, 1)`, `amount` to 20, `velocity_max` to 60. Cut the spread to 8° so the flame is a narrow tongue.
+
+**Magical fire (color shift):** replace the flame gradient with cyan → magenta → deep-blue. Same physics, alien-looking result — the shape sells "fire" even when the color says otherwise.
+
+## Mental model
+
+Fire is **motion upward, color fading down**. The shape comes from narrow-base + wide-spread-as-it-rises; the temperament from bright-then-dark color. If your fire looks like fireworks, the spread is too wide. If it looks like smoke, the color's too dim. Fix those two and you're 90% there.

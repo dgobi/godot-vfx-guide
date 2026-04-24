@@ -1,0 +1,129 @@
+---
+title: "Magic sparkle"
+group: "Particle Recipes"
+description: "The twinkle that says 'this item matters.' Slow, colorful, endless."
+---
+
+import { RecipePreview } from "@/components/recipes/RecipePreview";
+
+<Lede>
+  A magic sparkle says **this thing is special**. It's the ambient halo on a pickup, the shimmer on an enchanted weapon, the ribbon around an NPC quest-giver. Low velocity, long lifetime, color-shifting ramp, and just enough tangential motion that each particle curves as it rises.
+</Lede>
+
+<RecipeCard
+  label="Magic sparkle"
+  parameters={[
+    { key: "amount", value: "90" },
+    { key: "lifetime", value: "2.2s" },
+    { key: "emission", value: "ring(18..32)" },
+    { key: "tangential_accel", value: "60" },
+    { key: "color_ramp", value: "cyan → magenta → lime" },
+  ]}
+>
+  <RecipePreview
+    emitter={{
+      amount: 90,
+      lifetime: 2.2,
+      oneShot: false,
+      explosiveness: 0,
+      preprocess: 1.5,
+      material: {
+        emissionShape: "ring",
+        emissionRingRadius: { inner: 18, outer: 32 },
+        direction: { x: 0, y: -1 },
+        spread: 25,
+        initialVelocity: { min: 10, max: 30 },
+        gravity: { x: 0, y: -6 },
+        damping: { min: 0.2, max: 0.4 },
+        dampingAsFriction: true,
+        angularVelocity: { min: -90, max: 90 },
+        linearAccel: { min: 0, max: 0 },
+        radialAccel: { min: -8, max: 0 },
+        tangentialAccel: { min: 40, max: 80 },
+        scale: { min: 4, max: 7 },
+        scaleCurve: [0.3, 0.8, 1, 0.6, 0],
+        alphaCurve: [0, 1, 1, 0.6, 0],
+        colorRamp: [
+          { offset: 0, color: "#bef264" },
+          { offset: 0.35, color: "#22d3ee" },
+          { offset: 0.7, color: "#e879f9" },
+          { offset: 1, color: "#4c1d95" },
+        ],
+        lifetime: 2.2,
+        amountRatio: 1,
+        interpToEnd: 0,
+      },
+    }}
+  />
+</RecipeCard>
+
+## What makes it feel magical
+
+Five knobs:
+
+1. **Ring emission** (inner 18, outer 32) — sparkles trace the shape of an orbit rather than bursting from a point. This is what reads as "enchanted halo."
+2. **Tangential accel** (40–80) — particles spiral around the center. Without this the effect is a boring ring; with it, the spin sells "energy."
+3. **Mild inward radial accel** (-8 to 0) — particles drift toward the center as they rise, giving a subtle funnel shape rather than a parallel column.
+4. **Color ramp across three hues** — lime → cyan → magenta → purple. Magic is *shifting*; effects with a single color read as mundane.
+5. **Long lifetime + low velocity** (2.2s, 10–30) — the sparkle is *ambient*. The eye catches individual particles rising, not a burst that comes and goes.
+
+## GDScript
+
+```gdscript title="res://vfx/magic_sparkle.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 90
+    lifetime = 2.2
+    preprocess = 1.5
+    emitting = true
+
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+    mat.emission_ring_inner_radius = 18.0
+    mat.emission_ring_radius = 32.0
+    mat.emission_ring_axis = Vector3(0, 0, 1)  # 2D rings use Z axis
+
+    mat.direction = Vector3(0, -1, 0)
+    mat.spread = 25.0
+    mat.initial_velocity_min = 10.0
+    mat.initial_velocity_max = 30.0
+
+    mat.gravity = Vector3(0, -6, 0)
+    mat.damping_as_friction = true
+    mat.damping_min = 0.2
+    mat.damping_max = 0.4
+    mat.angular_velocity_min = -90.0
+    mat.angular_velocity_max = 90.0
+
+    # Swirl: tangential push, slight inward pull
+    mat.radial_accel_min = -8.0
+    mat.radial_accel_max = 0.0
+    mat.tangential_accel_min = 40.0
+    mat.tangential_accel_max = 80.0
+
+    mat.scale_min = 0.4
+    mat.scale_max = 0.7
+    mat.scale_curve = preload("res://vfx/curves/peak.tres")
+    mat.alpha_curve = preload("res://vfx/curves/ramp_in_out.tres")
+    mat.color_ramp = preload("res://vfx/gradients/magic_tri.tres")
+
+    process_material = mat
+    texture = preload("res://vfx/star_4pt.png")
+
+    var cm := CanvasItemMaterial.new()
+    cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = cm
+```
+
+## Variations
+
+**Pickup halo (around an item):** shrink ring to (8, 16), reduce `amount` to 30. Anchor the `GPUParticles2D` at the item's center with `local_coords = true` so it follows the pickup as it bobs.
+
+**Quest-giver aura (larger, slower):** ring to (40, 80), `amount` to 140, `lifetime` to 3.5s. Particles should rise above the NPC's head — offset the emitter accordingly.
+
+**Cursed sparkle (purple):** replace the gradient with deep purple → near-black. Same shape, ominous mood. Pair with a slower tangential for heavier motion.
+
+## Mental model
+
+Magic sparkle is **ambient motion in a bounded shape**. The ring confines the region; the tangential accel animates it; the color cycle makes each particle a tiny narrative. Unlike a one-shot effect (explosion, poof), this one is meant to be *on all the time* — tune it so it stays readable after five seconds of watching, not just satisfying in the first second.

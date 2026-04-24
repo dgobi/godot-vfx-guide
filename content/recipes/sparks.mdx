@@ -1,0 +1,122 @@
+---
+title: "Sparks"
+group: "Particle Recipes"
+description: "Angry fire. High velocity, short lifetime, additive blend."
+---
+
+import { RecipePreview } from "@/components/recipes/RecipePreview";
+
+<Lede>
+  Sparks are **angry fire**. Tiny, fast, short-lived, bright. Where fire is a column and smoke is a plume, sparks are *shrapnel* — each particle gets flung on its own path, with just enough gravity to curve back down before it fades. Fast in, fast out. No follow-through.
+</Lede>
+
+<RecipeCard
+  label="Sparks"
+  parameters={[
+    { key: "amount", value: "45" },
+    { key: "lifetime", value: "0.7s" },
+    { key: "one_shot", value: "true" },
+    { key: "velocity", value: "200–380" },
+    { key: "scale", value: "2–4" },
+  ]}
+>
+  <RecipePreview
+    restartEvery={1.4}
+    emitter={{
+      amount: 45,
+      lifetime: 0.7,
+      oneShot: true,
+      explosiveness: 0.6,
+      preprocess: 0,
+      material: {
+        emissionShape: "point",
+        direction: { x: 0, y: -1 },
+        spread: 70,
+        initialVelocity: { min: 200, max: 380 },
+        gravity: { x: 0, y: 220 },
+        damping: { min: 0.3, max: 0.8 },
+        dampingAsFriction: true,
+        angularVelocity: { min: 0, max: 0 },
+        linearAccel: { min: 0, max: 0 },
+        radialAccel: { min: 0, max: 0 },
+        tangentialAccel: { min: 0, max: 0 },
+        scale: { min: 2, max: 4 },
+        scaleCurve: [1, 1, 0.9, 0.6, 0],
+        alphaCurve: [1, 1, 1, 0.8, 0],
+        colorRamp: [
+          { offset: 0, color: "#ffffff" },
+          { offset: 0.2, color: "#fcd34d" },
+          { offset: 0.6, color: "#ff4400" },
+          { offset: 1, color: "#220800" },
+        ],
+        lifetime: 0.7,
+        amountRatio: 1,
+        interpToEnd: 0,
+      },
+    }}
+  />
+</RecipeCard>
+
+## What makes sparks feel right
+
+Five knobs:
+
+1. **Very high velocity** (200–380) relative to size — sparks fly fast and far. The ratio of distance-traveled to particle-size is what makes the motion read as "kinetic."
+2. **Strong positive gravity** (220) — sparks arc. Flung upward, each particle curves back down over its short life. Without gravity, the trajectory is straight; with it, the effect gains an arc.
+3. **Tiny scale** (2–4) — sparks are pinpricks. Any larger and they read as embers or fire.
+4. **Short lifetime** (0.7s) — the whole effect plays out in under a second. Long enough to see the arc, short enough to stay "sharp."
+5. **Additive blend + bright color ramp** — sparks glow. White at birth gives the blinding first frame; the quick fade to red-orange-dark sells combustion.
+
+## GDScript
+
+```gdscript title="res://vfx/sparks.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 45
+    lifetime = 0.7
+    one_shot = true
+    explosiveness = 0.6
+    emitting = false
+
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
+    mat.direction = Vector3(0, -1, 0)
+    mat.spread = 70.0
+
+    mat.initial_velocity_min = 200.0
+    mat.initial_velocity_max = 380.0
+
+    mat.gravity = Vector3(0, 220, 0)
+    mat.damping_as_friction = true
+    mat.damping_min = 0.3
+    mat.damping_max = 0.8
+
+    mat.scale_min = 0.2
+    mat.scale_max = 0.4
+    mat.scale_curve = preload("res://vfx/curves/hold_fade.tres")
+    mat.alpha_curve = preload("res://vfx/curves/hard_fade.tres")
+    mat.color_ramp = preload("res://vfx/gradients/sparks.tres")
+
+    process_material = mat
+    texture = preload("res://vfx/dot.png")
+
+    var cm := CanvasItemMaterial.new()
+    cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = cm
+
+func ignite() -> void:
+    restart()
+```
+
+## Variations
+
+**Welder sparks (gold, many):** `amount` to 80, `velocity_max` to 500, gradient that stays white-yellow longer. Use `explosiveness = 1.0` for the continuous staccato of welding.
+
+**Metal-on-metal (cool white):** swap the gradient to pure white → pale blue → dark. Drop `spread` to 30° and angle the emitter so they fly sideways.
+
+**Magic sparks (cyan):** gradient white → cyan → magenta → deep purple. Reduce gravity to 80 (magic defies physics a bit). Slight tangential accel for swirl.
+
+## Mental model
+
+Sparks are **the shortest recipe in this guide**. Everything about them is *fast* — fast velocity, fast fade, fast life. If your sparks read as "embers" or "flames," the fix is always the same: more velocity, less size, shorter life. The effect should feel like it's *over* before the player has registered the details.

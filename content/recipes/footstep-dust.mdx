@@ -1,0 +1,129 @@
+---
+title: "Footstep dust"
+group: "Particle Recipes"
+description: "The ground remembers. Low, flat, subtle — but if it's missing, your character doesn't have weight."
+---
+
+import { RecipePreview } from "@/components/recipes/RecipePreview";
+
+<Lede>
+  Footstep dust is **subtractive VFX** — the effect you only notice when it's missing. A character walks without kick-up dust and they feel weightless, disconnected from the ground. Dust is what anchors them. The recipe is low, flat, small, and short — never stealing attention, always under-confirming the impact.
+</Lede>
+
+<RecipeCard
+  label="Footstep dust"
+  parameters={[
+    { key: "amount", value: "14" },
+    { key: "lifetime", value: "0.7s" },
+    { key: "one_shot", value: "true" },
+    { key: "emission", value: "box(12, 2)" },
+    { key: "blend_mode", value: "Mix" },
+  ]}
+>
+  <RecipePreview
+    restartEvery={1.1}
+    blendMode="normal"
+    emitter={{
+      amount: 14,
+      lifetime: 0.7,
+      oneShot: true,
+      explosiveness: 1,
+      preprocess: 0,
+      material: {
+        emissionShape: "box",
+        emissionBoxExtents: { x: 12, y: 2 },
+        direction: { x: 0, y: -1 },
+        spread: 50,
+        initialVelocity: { min: 30, max: 70 },
+        gravity: { x: 0, y: 60 },
+        damping: { min: 2.0, max: 3.5 },
+        dampingAsFriction: true,
+        angularVelocity: { min: -40, max: 40 },
+        linearAccel: { min: 0, max: 0 },
+        radialAccel: { min: 0, max: 0 },
+        tangentialAccel: { min: 0, max: 0 },
+        scale: { min: 6, max: 10 },
+        scaleCurve: [0.3, 0.9, 1, 0.8, 0],
+        alphaCurve: [0, 0.6, 0.7, 0.4, 0],
+        colorRamp: [
+          { offset: 0, color: "#d4c39a" },
+          { offset: 0.6, color: "#8a7656" },
+          { offset: 1, color: "#3a3224" },
+        ],
+        lifetime: 0.7,
+        amountRatio: 1,
+        interpToEnd: 0,
+      },
+    }}
+  />
+</RecipeCard>
+
+## What makes a footstep read
+
+Five knobs:
+
+1. **Flat wide emission box** (`extents x=12, y=2`) — dust kicks up along the ground, not from a point. The visual footprint should match the imagined width of a boot.
+2. **Low upward velocity** (30–70) with strong downward gravity (60) — dust barely hops before settling. The arc is gentle.
+3. **Strong damping** (2–3.5) — dust doesn't fly, it puffs. Fast deceleration is essential or it reads as smoke or steam.
+4. **Earthy color gradient** (tan → brown → dark brown) with **Mix blend mode** — the only earth-toned recipe that uses non-additive blend. Dust occludes ground texture rather than glowing.
+5. **Low amount** (14) — footsteps are quick. Too many particles steals attention from the character.
+
+## GDScript
+
+```gdscript title="res://vfx/footstep_dust.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 14
+    lifetime = 0.7
+    one_shot = true
+    explosiveness = 1.0
+    emitting = false
+
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+    mat.emission_box_extents = Vector3(12, 2, 0)
+
+    mat.direction = Vector3(0, -1, 0)
+    mat.spread = 50.0
+    mat.initial_velocity_min = 30.0
+    mat.initial_velocity_max = 70.0
+
+    mat.gravity = Vector3(0, 60, 0)
+    mat.damping_as_friction = true
+    mat.damping_min = 2.0
+    mat.damping_max = 3.5
+    mat.angular_velocity_min = -40.0
+    mat.angular_velocity_max = 40.0
+
+    mat.scale_min = 0.6
+    mat.scale_max = 1.0
+    mat.scale_curve = preload("res://vfx/curves/peak.tres")
+    mat.alpha_curve = preload("res://vfx/curves/ramp_in_out.tres")
+    mat.color_ramp = preload("res://vfx/gradients/dust.tres")
+
+    process_material = mat
+    texture = preload("res://vfx/dust_puff.png")
+
+    var cm := CanvasItemMaterial.new()
+    cm.blend_mode = CanvasItemMaterial.BLEND_MODE_MIX
+    material = cm
+
+func kick_up(at: Vector2) -> void:
+    global_position = at
+    restart()
+```
+
+Hook this up to an `AnimationPlayer` keyframe or a foot-position tracker on your character — call `kick_up(foot_position)` every time the foot impacts. See [Signal-driven spawning](/guide/composition/signal-spawning) for the integration patterns.
+
+## Variations
+
+**Running dust (heavier):** `amount` to 26, `initial_velocity_max` to 130, gradient shifted redder for clay. Trigger on each footfall.
+
+**Snow powder (cool):** gradient white → pale blue → transparent. Keep the same physics, swap the color. Works on a snow tileset out of the box.
+
+**Splash puddle (water):** gradient white → light blue → clear, stronger upward velocity (80–130), lifetime up to 0.9s, scale smaller. Add a second layer of droplets for realism.
+
+## Mental model
+
+Footstep dust is **physics anchoring**. It tells the player "the character's foot *hit* something." When you add it to a character that didn't have it before, their walk cycle immediately feels weightier — you're not animating differently, you're just confirming the impact. The bar is *subtle confirmation*, not decoration. If it's the first thing the player notices, you've overtuned it.

@@ -1,0 +1,124 @@
+---
+title: "Muzzle flash"
+group: "Particle Recipes"
+description: "80 milliseconds of recognition. The effect whose job is to say 'gun fired' in a single frame."
+---
+
+import { RecipePreview } from "@/components/recipes/RecipePreview";
+
+<Lede>
+  A muzzle flash has one job: **signal that the gun fired**, as fast as possible. Lifetime under 150 ms, bright additive color, narrow forward cone. Get it wrong and your gun feels mushy; get it right and even a suppressor reads as a weapon.
+</Lede>
+
+<RecipeCard
+  label="Muzzle flash"
+  parameters={[
+    { key: "amount", value: "18" },
+    { key: "lifetime", value: "0.12s" },
+    { key: "one_shot", value: "true" },
+    { key: "spread", value: "22°" },
+    { key: "velocity", value: "140–230" },
+  ]}
+>
+  <RecipePreview
+    restartEvery={0.9}
+    emitter={{
+      amount: 18,
+      lifetime: 0.12,
+      oneShot: true,
+      explosiveness: 1,
+      preprocess: 0,
+      material: {
+        emissionShape: "point",
+        direction: { x: 1, y: 0 },
+        spread: 22,
+        initialVelocity: { min: 140, max: 230 },
+        gravity: { x: 0, y: 0 },
+        damping: { min: 3.0, max: 5.0 },
+        dampingAsFriction: true,
+        angularVelocity: { min: 0, max: 0 },
+        linearAccel: { min: 0, max: 0 },
+        radialAccel: { min: 0, max: 0 },
+        tangentialAccel: { min: 0, max: 0 },
+        scale: { min: 8, max: 14 },
+        scaleCurve: [1, 0.9, 0.6, 0.3, 0],
+        alphaCurve: [1, 1, 0.8, 0.3, 0],
+        colorRamp: [
+          { offset: 0, color: "#ffffff" },
+          { offset: 0.4, color: "#fcd34d" },
+          { offset: 1, color: "#c2410c" },
+        ],
+        lifetime: 0.12,
+        amountRatio: 1,
+        interpToEnd: 0.5,
+      },
+    }}
+  />
+</RecipeCard>
+
+## What makes a muzzle flash *read*
+
+Five knobs:
+
+1. **Extremely short lifetime** (0.12s) — the whole effect plays in under 8 frames at 60fps. Any longer and it reads as fire instead of flash.
+2. **Narrow cone** (spread 22°) — directional. The flash points where the gun points, which gives the player subconscious confirmation of aim.
+3. **Strong friction damping** (3–5) — particles decelerate fast. The flash should **not** travel far; the gun is not throwing fireballs.
+4. **Bright white → yellow → dark-orange ramp** — the combustion arc compressed into one frame of perception. White-hot first, combustion-orange last.
+5. **High `interp_to_end`** (0.5) — in the last 40% of life, particles commit to their end state, killing the glow quickly so the effect doesn't leave a halo.
+
+## GDScript
+
+```gdscript title="res://vfx/muzzle_flash.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 18
+    lifetime = 0.12
+    one_shot = true
+    explosiveness = 1.0
+    emitting = false
+
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
+    mat.direction = Vector3(1, 0, 0)  # Flash points along +X
+    mat.spread = 22.0
+
+    mat.initial_velocity_min = 140.0
+    mat.initial_velocity_max = 230.0
+
+    mat.gravity = Vector3.ZERO  # No gravity — frame is too short anyway
+    mat.damping_as_friction = true
+    mat.damping_min = 3.0
+    mat.damping_max = 5.0
+
+    mat.scale_min = 0.8
+    mat.scale_max = 1.4
+    mat.scale_curve = preload("res://vfx/curves/fade_out.tres")
+    mat.alpha_curve = preload("res://vfx/curves/hard_fade.tres")
+    mat.color_ramp = preload("res://vfx/gradients/muzzle.tres")
+
+    mat.interp_to_end = 0.5
+    process_material = mat
+    texture = preload("res://vfx/flare.png")
+
+    var cm := CanvasItemMaterial.new()
+    cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = cm
+
+func fire_at_direction(dir: Vector2) -> void:
+    # Rotate the emitter to match the firing direction
+    rotation = dir.angle()
+    restart()
+```
+
+## Variations
+
+**Shotgun (wider):** `spread` to 60°, `amount` to 40, slightly longer lifetime (0.18s). Reads as "spray."
+
+**Laser/sci-fi weapon (cool):** swap the gradient to pure white → pale blue → dark blue. Keep the short lifetime — laser muzzle flashes should still be a single frame of visual recognition.
+
+**Heavy weapon (bigger):** double `scale` and `amount`. Extend lifetime only slightly (0.18s). Pair with a `sub_emitter` for lingering smoke using the [Smoke](/guide/recipes/smoke) recipe.
+
+## Mental model
+
+A muzzle flash is **100 milliseconds of information** — it doesn't need to look pretty, it needs to be *recognized*. If you find yourself wanting to add detail or lingering glow, you're fighting the effect's purpose. A gun fires, something glows for a frame, the shot goes out. That's the whole recipe. Keep it short, keep it sharp, and use sub-emitters for anything that should linger afterward.

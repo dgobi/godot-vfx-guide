@@ -1,0 +1,133 @@
+---
+title: "Portal swirl"
+group: "Particle Recipes"
+description: "A ring of particles spiraling inward. The classic 'something is opening.'"
+---
+
+import { RecipePreview } from "@/components/recipes/RecipePreview";
+
+<Lede>
+  A portal swirl is **a ring of particles spiraling inward** — the classic "something is opening" or "something is summoning." The effect relies almost entirely on the **radial vs tangential accel balance** to create the inward spiral. Everything else — color, scale, blend — is mood.
+</Lede>
+
+<RecipeCard
+  label="Portal swirl"
+  parameters={[
+    { key: "amount", value: "120" },
+    { key: "lifetime", value: "2.0s" },
+    { key: "emission", value: "ring(42..55)" },
+    { key: "radial_accel", value: "-140 (inward)" },
+    { key: "tangential_accel", value: "220 (CCW)" },
+  ]}
+>
+  <RecipePreview
+    emitter={{
+      amount: 120,
+      lifetime: 2.0,
+      oneShot: false,
+      explosiveness: 0,
+      preprocess: 2,
+      material: {
+        emissionShape: "ring",
+        emissionRingRadius: { inner: 42, outer: 55 },
+        direction: { x: 0, y: -1 },
+        spread: 12,
+        initialVelocity: { min: 20, max: 40 },
+        gravity: { x: 0, y: 0 },
+        damping: { min: 0.3, max: 0.5 },
+        dampingAsFriction: true,
+        angularVelocity: { min: 0, max: 0 },
+        linearAccel: { min: 0, max: 0 },
+        radialAccel: { min: -160, max: -120 },
+        tangentialAccel: { min: 180, max: 260 },
+        scale: { min: 4, max: 8 },
+        scaleCurve: [0.3, 0.9, 1, 0.7, 0],
+        alphaCurve: [0, 1, 1, 0.7, 0],
+        colorRamp: [
+          { offset: 0, color: "#22d3ee" },
+          { offset: 0.4, color: "#8b5cf6" },
+          { offset: 0.8, color: "#e879f9" },
+          { offset: 1, color: "#1a0a2a" },
+        ],
+        lifetime: 2.0,
+        amountRatio: 1,
+        interpToEnd: 0,
+      },
+    }}
+  />
+</RecipeCard>
+
+## What makes the swirl work
+
+Five knobs:
+
+1. **Ring emission** (inner 42, outer 55) — particles start on the outer edge of the portal. The ring width is narrow enough to read as "membrane," wide enough for visible thickness.
+2. **Inward radial accel** (-160 to -120) — particles are pulled toward the center. This is the core gravitational mechanic — the "suction" of the portal.
+3. **Tangential accel** (180–260) — particles spiral as they get pulled. Tangential determines the *speed* of rotation; higher = faster spin.
+4. **Zero gravity + moderate damping** — gravity would bias the portal downward (wrong for a centered effect). Damping slows particles near the center so they don't overshoot.
+5. **Purple-cyan-magenta gradient** — cosmic palette. The specific colors are mood-dependent; the *transition between hues* is what sells "otherworldly."
+
+## GDScript
+
+```gdscript title="res://vfx/portal_swirl.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 120
+    lifetime = 2.0
+    preprocess = 2.0
+    emitting = true
+
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+    mat.emission_ring_inner_radius = 42.0
+    mat.emission_ring_radius = 55.0
+    mat.emission_ring_axis = Vector3(0, 0, 1)
+
+    mat.direction = Vector3(0, -1, 0)
+    mat.spread = 12.0
+    mat.initial_velocity_min = 20.0
+    mat.initial_velocity_max = 40.0
+
+    mat.gravity = Vector3.ZERO
+    mat.damping_as_friction = true
+    mat.damping_min = 0.3
+    mat.damping_max = 0.5
+
+    # Spiral: pull inward + rotate CCW
+    mat.radial_accel_min = -160.0
+    mat.radial_accel_max = -120.0
+    mat.tangential_accel_min = 180.0
+    mat.tangential_accel_max = 260.0
+
+    mat.scale_min = 0.4
+    mat.scale_max = 0.8
+    mat.scale_curve = preload("res://vfx/curves/peak.tres")
+    mat.alpha_curve = preload("res://vfx/curves/ramp_in_out.tres")
+    mat.color_ramp = preload("res://vfx/gradients/portal.tres")
+
+    process_material = mat
+    texture = preload("res://vfx/smoke_dot.png")
+
+    var cm := CanvasItemMaterial.new()
+    cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = cm
+```
+
+## Variations
+
+**Closing portal (reverse):** swap `radial_accel` to positive (spiral outward) and shrink the ring toward zero over time via a tween on `emission_ring_radius`. Reads as "vanishing."
+
+**Demonic portal (red/black):** replace gradient with deep red → black. Stronger tangential for more violent rotation. Add a screen shake when it opens.
+
+**Ice portal (cyan/white):** gradient pale cyan → white → deep blue. Reduce tangential to ~80 for a slower, more solemn rotation. Pair with frost particles around the edge.
+
+## Mental model
+
+The portal is **radial + tangential in balance**. Radial pulls particles toward center; tangential makes them curve. The ratio decides the shape:
+
+- Radial > Tangential: particles fall inward in straight lines (reads as "collapse" or "gravity well")
+- Radial ≈ Tangential: smooth inward spiral (reads as "portal")
+- Tangential > Radial: particles orbit the center without getting closer (reads as "force field" or "barrier")
+
+Tune those two accelerations to decide what kind of opening your portal is.

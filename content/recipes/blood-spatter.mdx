@@ -1,0 +1,130 @@
+---
+title: "Blood spatter"
+group: "Particle Recipes"
+description: "Heavy, fast, decelerating hard. Gravity + friction sells weight."
+---
+
+import { RecipePreview } from "@/components/recipes/RecipePreview";
+
+<Lede>
+  Blood spatter is **kinetic with consequence**. Fast out, hard decel, heavy gravity. Particles fly for a quarter second, then commit to falling. The trick is making it feel *wet* — that comes from a steep initial velocity followed by *aggressive* gravity and friction, not from clever coloring.
+</Lede>
+
+<RecipeCard
+  label="Blood spatter"
+  parameters={[
+    { key: "amount", value: "22" },
+    { key: "lifetime", value: "0.9s" },
+    { key: "one_shot", value: "true" },
+    { key: "velocity", value: "220–380" },
+    { key: "gravity.y", value: "480" },
+  ]}
+>
+  <RecipePreview
+    restartEvery={1.6}
+    blendMode="normal"
+    emitter={{
+      amount: 22,
+      lifetime: 0.9,
+      oneShot: true,
+      explosiveness: 1,
+      preprocess: 0,
+      material: {
+        emissionShape: "point",
+        direction: { x: 1, y: -0.6 },
+        spread: 60,
+        initialVelocity: { min: 220, max: 380 },
+        gravity: { x: 0, y: 480 },
+        damping: { min: 0.3, max: 0.8 },
+        dampingAsFriction: true,
+        angularVelocity: { min: -90, max: 90 },
+        linearAccel: { min: 0, max: 0 },
+        radialAccel: { min: 0, max: 0 },
+        tangentialAccel: { min: 0, max: 0 },
+        scale: { min: 4, max: 8 },
+        scaleCurve: [1, 1, 0.9, 0.7, 0.5],
+        alphaCurve: [1, 1, 1, 1, 0.6],
+        colorRamp: [
+          { offset: 0, color: "#8a0f18" },
+          { offset: 0.6, color: "#5a0710" },
+          { offset: 1, color: "#2a0206" },
+        ],
+        lifetime: 0.9,
+        amountRatio: 1,
+        interpToEnd: 0,
+      },
+    }}
+  />
+</RecipeCard>
+
+## What makes it feel wet
+
+Five knobs:
+
+1. **Forward-biased direction** (`direction = (1, -0.6)`) — spatter comes *from* the hit direction, not radially. Radial blood reads as fireworks; directional reads as impact.
+2. **High initial velocity + high gravity** (220–380, 480) — the classic "arc then plummet" trajectory of a heavy droplet.
+3. **Modest damping** (0.3–0.8 friction) — just enough to sell air resistance without stopping the droplet short. Blood doesn't slow gracefully, it just falls.
+4. **Dark red gradient, no additive** — Mix blend is essential. Additive blood looks like *light* (wrong); Mix blood looks like *liquid* (right).
+5. **Angular velocity** (±90°/s) — droplets tumble as they fall. Without rotation they read as mirror-polished beads; with it, as organic fluid.
+
+## GDScript
+
+```gdscript title="res://vfx/blood_spatter.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 22
+    lifetime = 0.9
+    one_shot = true
+    explosiveness = 1.0
+    emitting = false
+
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
+
+    # Direction set at runtime based on hit angle
+    mat.direction = Vector3(1, -0.6, 0)
+    mat.spread = 60.0
+
+    mat.initial_velocity_min = 220.0
+    mat.initial_velocity_max = 380.0
+
+    mat.gravity = Vector3(0, 480, 0)
+    mat.damping_as_friction = true
+    mat.damping_min = 0.3
+    mat.damping_max = 0.8
+    mat.angular_velocity_min = -90.0
+    mat.angular_velocity_max = 90.0
+
+    mat.scale_min = 0.4
+    mat.scale_max = 0.8
+    mat.scale_curve = preload("res://vfx/curves/soft_fade.tres")
+    mat.alpha_curve = preload("res://vfx/curves/hard_hold.tres")
+    mat.color_ramp = preload("res://vfx/gradients/blood.tres")
+
+    process_material = mat
+    texture = preload("res://vfx/drop_organic.png")
+
+    # Mix blend, not additive — blood occludes, it doesn't glow
+    var cm := CanvasItemMaterial.new()
+    cm.blend_mode = CanvasItemMaterial.BLEND_MODE_MIX
+    material = cm
+
+func spatter_from_hit(hit_direction: Vector2, at: Vector2) -> void:
+    global_position = at
+    # Rotate emitter to fling in the hit's direction
+    rotation = hit_direction.angle()
+    restart()
+```
+
+## Variations
+
+**Gore (gibs + spatter):** layer this emitter with a second, chunky one using `scale 10–20` and `amount 8` for visible meat chunks. Both fire simultaneously; both use Mix blend.
+
+**Cartoony blood (red-pink):** swap gradient for hot pink → darker red, and reduce gravity to 300. Reads as non-realistic, fits a stylized game.
+
+**Oil spill (black):** gradient deep gray → black. Stronger damping (1.0–2.0) so the "spatter" sits and pools rather than scattering.
+
+## Mental model
+
+Blood reads as blood **because it falls like a liquid**, not because it's red. If you took this recipe and swapped the color to cyan, it would still read as "liquid splash." Color tells you *what* liquid; physics tells you that it *is* liquid. Spend your tuning on gravity + damping + scale curve. The color is the last 10%.

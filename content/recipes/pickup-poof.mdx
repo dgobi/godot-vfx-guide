@@ -1,0 +1,124 @@
+---
+title: "Pickup poof"
+group: "Particle Recipes"
+description: "Celebration, not explosion. Radial, gentle, gold."
+---
+
+import { RecipePreview } from "@/components/recipes/RecipePreview";
+
+<Lede>
+  A pickup poof is a **celebration**, not an explosion. The player collected something — the effect should feel satisfying, not violent. Small radial burst, gold-warm color, gentle deceleration. In and out in under a second.
+</Lede>
+
+<RecipeCard
+  label="Pickup poof"
+  parameters={[
+    { key: "amount", value: "24" },
+    { key: "lifetime", value: "0.6s" },
+    { key: "one_shot", value: "true" },
+    { key: "spread", value: "360°" },
+    { key: "gravity.y", value: "80 (soft drift)" },
+  ]}
+>
+  <RecipePreview
+    restartEvery={1.6}
+    emitter={{
+      amount: 24,
+      lifetime: 0.6,
+      oneShot: true,
+      explosiveness: 1,
+      preprocess: 0,
+      material: {
+        emissionShape: "point",
+        direction: { x: 0, y: 0 },
+        spread: 180,
+        initialVelocity: { min: 90, max: 160 },
+        gravity: { x: 0, y: 80 },
+        damping: { min: 1.0, max: 1.8 },
+        dampingAsFriction: true,
+        angularVelocity: { min: -180, max: 180 },
+        linearAccel: { min: 0, max: 0 },
+        radialAccel: { min: 0, max: 0 },
+        tangentialAccel: { min: 0, max: 0 },
+        scale: { min: 5, max: 8 },
+        scaleCurve: [0.5, 1, 1, 0.7, 0],
+        alphaCurve: [0, 1, 1, 0.7, 0],
+        colorRamp: [
+          { offset: 0, color: "#fff2a6" },
+          { offset: 0.4, color: "#fcd34d" },
+          { offset: 1, color: "#b45309" },
+        ],
+        lifetime: 0.6,
+        amountRatio: 1,
+        interpToEnd: 0,
+      },
+    }}
+  />
+</RecipeCard>
+
+## What makes a poof feel celebratory
+
+Five knobs:
+
+1. **Low particle count** (24) — celebrations should feel *intentional*, not noisy. Too many particles reads as an explosion.
+2. **360° spread with modest velocity** (90–160) — radial pop in every direction, but not far. The footprint is small by design.
+3. **Strong damping** (1.0–1.8 as friction) — particles decelerate hard within the first 0.3 seconds. Creates the feeling of a *bloom* rather than a *blast*.
+4. **Gold color ramp** (pale yellow → gold → burnt orange) — the universal "reward" palette. Not too bright (otherwise reads as explosion), not too dim (reads as dust).
+5. **Scale peak curve** (0.5 → 1 → 1 → 0.7 → 0) — particles grow briefly before shrinking. Without the growth step, the effect reads as collapsing; with it, blooming.
+
+## GDScript
+
+```gdscript title="res://vfx/pickup_poof.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 24
+    lifetime = 0.6
+    one_shot = true
+    explosiveness = 1.0
+    emitting = false
+
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
+    mat.direction = Vector3(0, 0, 0)
+    mat.spread = 180.0
+
+    mat.initial_velocity_min = 90.0
+    mat.initial_velocity_max = 160.0
+    mat.gravity = Vector3(0, 80, 0)  # Just enough to settle downward
+
+    mat.damping_as_friction = true
+    mat.damping_min = 1.0
+    mat.damping_max = 1.8
+    mat.angular_velocity_min = -180.0
+    mat.angular_velocity_max = 180.0
+
+    mat.scale_min = 0.5
+    mat.scale_max = 0.8
+    mat.scale_curve = preload("res://vfx/curves/pop_shrink.tres")
+    mat.alpha_curve = preload("res://vfx/curves/ramp_in_out.tres")
+    mat.color_ramp = preload("res://vfx/gradients/gold.tres")
+
+    process_material = mat
+    texture = preload("res://vfx/star_4pt.png")
+
+    var cm := CanvasItemMaterial.new()
+    cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = cm
+
+func pop(at: Vector2) -> void:
+    global_position = at
+    restart()
+```
+
+## Variations
+
+**Coin burst (more, goldier):** `amount` to 40, add a secondary layer with bright white sparkles for "shine." Pair with a coin collect sound.
+
+**Health pickup (red-pink):** swap the gradient for light pink → rose → dark red. Same shape, different emotional read.
+
+**Mana potion (blue-violet):** gradient pale blue → royal blue → deep purple. Tiny tangential accel so particles swirl slightly before dissipating.
+
+## Mental model
+
+The pickup poof is the **visual "thank you"** your game gives the player for picking something up. Keep it small enough that it doesn't steal focus, bright enough to feel deliberate, and short enough that it's never in the way of the next interaction. If you can't tell the difference between your pickup poof and your explosion, the pickup is too aggressive.

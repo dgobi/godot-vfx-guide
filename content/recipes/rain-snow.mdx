@@ -1,0 +1,204 @@
+---
+title: "Rain & snow"
+group: "Particle Recipes"
+description: "The same recipe with two personalities. Change three parameters, get weather."
+---
+
+import { RecipePreview } from "@/components/recipes/RecipePreview";
+
+<Lede>
+  Rain and snow share the same **vertical fall from a wide box** recipe — the difference is in three parameters: velocity, angular motion, and color. Rain is fast, cold-tinted, straight down. Snow is slow, warm-white, with per-particle rotation that reads as flakes tumbling.
+</Lede>
+
+<RecipeCard
+  label="Rain"
+  parameters={[
+    { key: "amount", value: "220" },
+    { key: "lifetime", value: "1.8s" },
+    { key: "emission", value: "box(240, 2) top" },
+    { key: "velocity", value: "320–420" },
+    { key: "gravity.y", value: "280" },
+  ]}
+>
+  <RecipePreview
+    emitter={{
+      amount: 220,
+      lifetime: 1.8,
+      oneShot: false,
+      explosiveness: 0,
+      preprocess: 2,
+      material: {
+        emissionShape: "box",
+        emissionBoxExtents: { x: 240, y: 2 },
+        direction: { x: 0, y: 1 },
+        spread: 2,
+        initialVelocity: { min: 320, max: 420 },
+        gravity: { x: 0, y: 280 },
+        damping: { min: 0, max: 0 },
+        dampingAsFriction: true,
+        angularVelocity: { min: 0, max: 0 },
+        linearAccel: { min: 0, max: 0 },
+        radialAccel: { min: 0, max: 0 },
+        tangentialAccel: { min: 0, max: 0 },
+        scale: { min: 2, max: 3 },
+        scaleCurve: [1, 1, 1, 1, 0.8],
+        alphaCurve: [0, 0.9, 0.9, 0.9, 0],
+        colorRamp: [
+          { offset: 0, color: "#a8c5db" },
+          { offset: 1, color: "#6991b4" },
+        ],
+        lifetime: 1.8,
+        amountRatio: 1,
+        interpToEnd: 0,
+      },
+    }}
+    origin={{ x: 240, y: 6 }}
+  />
+</RecipeCard>
+
+Same base — **switch three parameters** and it's snow:
+
+<RecipeCard
+  label="Snow"
+  parameters={[
+    { key: "velocity", value: "70–120" },
+    { key: "gravity.y", value: "50" },
+    { key: "angular_vel", value: "±180°/s" },
+    { key: "scale", value: "4–7" },
+    { key: "color", value: "warm white" },
+  ]}
+>
+  <RecipePreview
+    emitter={{
+      amount: 140,
+      lifetime: 3.5,
+      oneShot: false,
+      explosiveness: 0,
+      preprocess: 3,
+      material: {
+        emissionShape: "box",
+        emissionBoxExtents: { x: 240, y: 2 },
+        direction: { x: 0, y: 1 },
+        spread: 18,
+        initialVelocity: { min: 70, max: 120 },
+        gravity: { x: 0, y: 50 },
+        damping: { min: 0.2, max: 0.5 },
+        dampingAsFriction: true,
+        angularVelocity: { min: -180, max: 180 },
+        linearAccel: { min: 0, max: 0 },
+        radialAccel: { min: 0, max: 0 },
+        tangentialAccel: { min: 0, max: 0 },
+        scale: { min: 4, max: 7 },
+        scaleCurve: [0.7, 1, 1, 0.9, 0.6],
+        alphaCurve: [0, 0.9, 1, 0.9, 0],
+        colorRamp: [
+          { offset: 0, color: "#ffffff" },
+          { offset: 0.6, color: "#e2e8f0" },
+          { offset: 1, color: "#94a3b8" },
+        ],
+        lifetime: 3.5,
+        amountRatio: 1,
+        interpToEnd: 0,
+      },
+    }}
+    origin={{ x: 240, y: 6 }}
+    blendMode="normal"
+  />
+</RecipeCard>
+
+## What separates them
+
+Five parameters that switch rain to snow (and back):
+
+1. **Velocity** — rain is fast (320–420); snow is slow (70–120). The ratio is roughly 4:1.
+2. **Gravity** — rain accelerates hard (280); snow drifts (50). Snowflakes reach terminal velocity fast.
+3. **Angular velocity** — rain has none (streak straight down). Snow tumbles (±180°/s). This is what separates flakes from pellets visually.
+4. **Scale** — rain is thin (2–3); snow is plump (4–7). Snow needs to read as distinct flakes; rain as streaks.
+5. **Color + blend** — rain uses cool blue-gray with additive or mix. Snow uses warm white with **mix** blend — additive snow reads as energy rather than matter.
+
+## GDScript
+
+```gdscript title="res://vfx/weather_base.gd"
+class_name WeatherEmitter extends GPUParticles2D
+
+func _ready() -> void:
+    # Wide shallow box at the top of the scene, rooted on the camera
+    amount = 200
+    preprocess = 2.0
+    emitting = true
+
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+    mat.emission_box_extents = Vector3(480, 2, 0)
+    mat.direction = Vector3(0, 1, 0)  # Straight down
+
+    # Override these per weather type
+    configure_weather()
+
+    process_material = mat
+    texture = preload("res://vfx/rain_drop.png")
+
+func configure_weather() -> void:
+    pass  # Overridden by subclasses
+```
+
+```gdscript title="res://vfx/rain_emitter.gd"
+class_name RainEmitter extends WeatherEmitter
+
+func configure_weather() -> void:
+    var mat := process_material as ParticleProcessMaterial
+
+    mat.spread = 2.0
+    mat.initial_velocity_min = 320.0
+    mat.initial_velocity_max = 420.0
+    mat.gravity = Vector3(0, 280, 0)
+    mat.angular_velocity_min = 0.0
+    mat.angular_velocity_max = 0.0
+
+    mat.scale_min = 0.2
+    mat.scale_max = 0.3
+    mat.color_ramp = preload("res://vfx/gradients/rain.tres")
+    lifetime = 1.8
+
+    var cm := CanvasItemMaterial.new()
+    cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = cm
+```
+
+```gdscript title="res://vfx/snow_emitter.gd"
+class_name SnowEmitter extends WeatherEmitter
+
+func configure_weather() -> void:
+    var mat := process_material as ParticleProcessMaterial
+
+    mat.spread = 18.0
+    mat.initial_velocity_min = 70.0
+    mat.initial_velocity_max = 120.0
+    mat.gravity = Vector3(0, 50, 0)
+    mat.damping_min = 0.2
+    mat.damping_max = 0.5
+    mat.damping_as_friction = true
+    mat.angular_velocity_min = -180.0
+    mat.angular_velocity_max = 180.0
+
+    mat.scale_min = 0.4
+    mat.scale_max = 0.7
+    mat.color_ramp = preload("res://vfx/gradients/snow.tres")
+    lifetime = 3.5
+
+    var cm := CanvasItemMaterial.new()
+    cm.blend_mode = CanvasItemMaterial.BLEND_MODE_MIX
+    material = cm
+```
+
+## Variations
+
+**Storm (angled rain):** tilt `direction` to `(0.3, 1)`. Add slight sideways `linear_accel` so each drop sweeps as it falls. Reads as wind-driven rain.
+
+**Blizzard (chaotic snow):** bump spread to 45°, add sideways `linear_accel` on a noise pattern (or use a particle shader). The irregularity is what reads as "weather."
+
+**Ashes (warm snow):** swap the snow gradient for gray → charcoal. Same motion, fallout from a destroyed building.
+
+## Mental model
+
+Weather is **one recipe, two (or more) personalities**. The shared base — wide emission box at the top of the screen, downward gravity, long lifetime — is what makes it feel like *ambient world state* rather than an effect. Each weather type is defined by three or four parameters that flip its character. Build the base once, subclass for each weather, and your weather system becomes a matter of swapping emitters rather than rebuilding from scratch.

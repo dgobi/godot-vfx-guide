@@ -1,0 +1,120 @@
+---
+title: "Explosion"
+group: "Particle Recipes"
+description: "Sharp. Not a puff — a punch."
+---
+
+import { RecipePreview } from "@/components/recipes/RecipePreview";
+
+<Lede>
+  Explosions should feel *sharp*. Not a puff — a **punch**. The recipe is short-lived particles, high initial velocity, hard damping, and a color ramp that reads from white-hot to dark smoke in under a second.
+</Lede>
+
+<RecipeCard
+  label="Explosion"
+  parameters={[
+    { key: "amount", value: "64" },
+    { key: "lifetime", value: "0.9s" },
+    { key: "one_shot", value: "true" },
+    { key: "explosiveness", value: "1.0" },
+    { key: "velocity", value: "180–320" },
+  ]}
+>
+  <RecipePreview
+    restartEvery={2.0}
+    emitter={{
+      amount: 64,
+      lifetime: 0.9,
+      oneShot: true,
+      explosiveness: 1,
+      preprocess: 0,
+      material: {
+        emissionShape: "point",
+        direction: { x: 0, y: 0 },
+        spread: 180,
+        initialVelocity: { min: 180, max: 320 },
+        gravity: { x: 0, y: 120 },
+        damping: { min: 2.0, max: 3.5 },
+        dampingAsFriction: true,
+        angularVelocity: { min: 0, max: 0 },
+        linearAccel: { min: 0, max: 0 },
+        radialAccel: { min: 0, max: 0 },
+        tangentialAccel: { min: 0, max: 0 },
+        scale: { min: 8, max: 14 },
+        scaleCurve: [1, 0.9, 0.6, 0.3, 0],
+        alphaCurve: [0, 1, 1, 0.6, 0],
+        colorRamp: [
+          { offset: 0, color: "#ffffff" },
+          { offset: 0.25, color: "#fcd34d" },
+          { offset: 0.6, color: "#dc2626" },
+          { offset: 1, color: "#1a0500" },
+        ],
+        lifetime: 0.9,
+        amountRatio: 1,
+        interpToEnd: 0.3,
+      },
+    }}
+  />
+</RecipeCard>
+
+## What makes the explosion feel right
+
+Five parameters carry the effect:
+
+1. **`explosiveness = 1.0`** with `one_shot = true` — every particle spawns on frame 1. Anything less and the burst smears.
+2. **Velocity range `180..320`** — wide enough that some particles overshoot the visual edge while others die close to the center. That variation is what reads as "chunky."
+3. **`damping = 2..3.5` with `damping_as_friction`** — particles decelerate hard. No lingering debris; the punch dies quickly.
+4. **Color ramp white → yellow → red → black** — the full combustion arc in 0.9 seconds. The dark tail sells "smoke aftermath."
+5. **`interp_to_end = 0.3`** — in the last third of life, particles commit to the end state harder. Prevents the "particles faintly visible after they should be gone" haze.
+
+## GDScript
+
+```gdscript title="res://vfx/explosion.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 64
+    lifetime = 0.9
+    one_shot = true
+    explosiveness = 1.0
+    emitting = false
+
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
+    mat.direction = Vector3(0, 0, 0)
+    mat.spread = 180.0
+    mat.initial_velocity_min = 180.0
+    mat.initial_velocity_max = 320.0
+    mat.gravity = Vector3(0, 120, 0)
+    mat.damping_min = 2.0
+    mat.damping_max = 3.5
+    mat.damping_as_friction = true
+
+    mat.scale_min = 0.8
+    mat.scale_max = 1.4
+    mat.scale_curve = preload("res://vfx/curves/fade_out_peak.tres")
+    mat.alpha_curve = preload("res://vfx/curves/ramp_in_out.tres")
+    mat.color_ramp = preload("res://vfx/gradients/explosion.tres")
+
+    mat.interp_to_end = 0.3  # 4.2+
+    process_material = mat
+
+    texture = preload("res://vfx/flare.png")
+
+    var cm := CanvasItemMaterial.new()
+    cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = cm
+
+func boom() -> void:
+    restart()
+```
+
+## Variations
+
+**Bigger explosion:** bump `amount` to 120, `initial_velocity_max` to 500, and extend `lifetime` to 1.3s. Add a sub-emitter with `SUB_EMITTER_AT_END` to produce lingering smoke.
+
+**Softer explosion:** lower `damping_as_friction` to 1.0 and extend `lifetime` to 1.6s. Particles drift instead of decelerating — reads as a mushroom cloud.
+
+## Mental model
+
+An explosion is **fast birth, slow death**. Particles burst instantly, then linger only long enough to tell you they were there. If your effect feels soft, you either used too little velocity at birth or too much lifetime after. The punch lives in the first 100 milliseconds — everything else is follow-through.

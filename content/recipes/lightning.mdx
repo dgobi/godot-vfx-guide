@@ -1,0 +1,129 @@
+---
+title: "Lightning strike"
+group: "Particle Recipes"
+description: "120 milliseconds of violence. Then afterimage. Then nothing."
+---
+
+import { RecipePreview } from "@/components/recipes/RecipePreview";
+
+<Lede>
+  A lightning strike is a **three-beat effect**: a bright vertical column of particles, a brief scatter of sparks at the impact point, then an afterimage that fades over half a second. The whole thing happens inside 500 milliseconds. Under-tuned it looks like a glow stick; over-tuned it looks like a flare — the window of "actual lightning" is narrow.
+</Lede>
+
+<RecipeCard
+  label="Lightning strike"
+  parameters={[
+    { key: "amount", value: "40" },
+    { key: "lifetime", value: "0.5s" },
+    { key: "one_shot", value: "true" },
+    { key: "emission", value: "box(3, 90) column" },
+    { key: "blend_mode", value: "Add" },
+  ]}
+>
+  <RecipePreview
+    restartEvery={1.5}
+    emitter={{
+      amount: 40,
+      lifetime: 0.5,
+      oneShot: true,
+      explosiveness: 1,
+      preprocess: 0,
+      material: {
+        emissionShape: "box",
+        emissionBoxExtents: { x: 3, y: 90 },
+        direction: { x: 0, y: 0 },
+        spread: 180,
+        initialVelocity: { min: 20, max: 60 },
+        gravity: { x: 0, y: 0 },
+        damping: { min: 4, max: 6 },
+        dampingAsFriction: true,
+        angularVelocity: { min: 0, max: 0 },
+        linearAccel: { min: 0, max: 0 },
+        radialAccel: { min: 0, max: 0 },
+        tangentialAccel: { min: 0, max: 0 },
+        scale: { min: 8, max: 16 },
+        scaleCurve: [1, 1, 0.7, 0.3, 0],
+        alphaCurve: [1, 1, 0.7, 0.3, 0],
+        colorRamp: [
+          { offset: 0, color: "#ffffff" },
+          { offset: 0.3, color: "#bfdbfe" },
+          { offset: 0.7, color: "#6366f1" },
+          { offset: 1, color: "#1e1b4b" },
+        ],
+        lifetime: 0.5,
+        amountRatio: 1,
+        interpToEnd: 0.5,
+      },
+    }}
+  />
+</RecipeCard>
+
+## What makes it feel like lightning
+
+Five knobs:
+
+1. **Tall narrow box emission** (`extents x=3, y=90`) — the column shape is the strike. All particles spawn along a vertical line.
+2. **Low velocity + very high damping** (20–60 with 4–6 damping) — particles barely move. Lightning is *a flash in a position*, not a trajectory.
+3. **Short lifetime** (0.5s) with `interp_to_end = 0.5` — the afterimage fades decisively. Longer lifetime reads as torchlight.
+4. **White → pale blue → indigo → near-black ramp** — the specific arc of an electric discharge's color fade. White-hot first, cool afterimage last.
+5. **High scale** (8–16) — lightning particles are *fat*, not thin. The apparent brightness comes from big soft additive shapes, not from many small ones.
+
+## GDScript
+
+```gdscript title="res://vfx/lightning_strike.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 40
+    lifetime = 0.5
+    one_shot = true
+    explosiveness = 1.0
+    emitting = false
+
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+    mat.emission_box_extents = Vector3(3, 90, 0)  # Tall thin column
+
+    mat.direction = Vector3(0, 0, 0)
+    mat.spread = 180.0
+    mat.initial_velocity_min = 20.0
+    mat.initial_velocity_max = 60.0
+
+    mat.gravity = Vector3.ZERO
+    mat.damping_as_friction = true
+    mat.damping_min = 4.0
+    mat.damping_max = 6.0
+
+    mat.scale_min = 0.8
+    mat.scale_max = 1.6
+    mat.scale_curve = preload("res://vfx/curves/hard_fade.tres")
+    mat.alpha_curve = preload("res://vfx/curves/hard_fade.tres")
+    mat.color_ramp = preload("res://vfx/gradients/lightning.tres")
+
+    mat.interp_to_end = 0.5
+    process_material = mat
+    texture = preload("res://vfx/flare.png")
+
+    var cm := CanvasItemMaterial.new()
+    cm.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = cm
+
+func strike_at(pos: Vector2) -> void:
+    global_position = pos
+    restart()
+
+    # Layered effect: also fire a sparks emitter at the impact point
+    ($ImpactSparks as GPUParticles2D).restart()
+```
+
+## Variations
+
+**Branching lightning (visually complex):** layer three emitters in a fork pattern — one main strike and two shorter forks at slight angles. Stagger their `restart()` calls by 15ms so the fork reads as growing.
+
+**Continuous arc (sci-fi):** set `one_shot = false` and reduce `amount` to 8. The persistent thin column reads as an energy beam or tesla coil rather than a strike.
+
+**Colored lightning (magic):** swap gradient to purple → white → pink for necromantic, or green → white → lime for toxic magic. Same structural recipe, different mood.
+
+## Mental model
+
+Lightning is **a static shape that glows and fades**. Unlike explosions or sparks (fast motion), lightning is almost motionless — particles pop into existence, glow brightly, and die in place. The *drama* comes from the short lifetime + bright color, not from kinetic energy. If yours feels like a fire column, it's because you gave it too much velocity or too much lifetime. Cut both.
