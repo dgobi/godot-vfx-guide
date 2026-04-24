@@ -1,0 +1,145 @@
+---
+title: "Layering effects"
+group: "Composition"
+description: "Good VFX isn't a single effect. It's three cheap effects stacked so they compound into something that reads as one."
+---
+
+<Lede>
+  Watch any AAA hit effect in slow motion and you'll see it's not **one** effect — it's **five** effects layered in a specific order: screen shake, hit flash, sparks, smoke puff, and a damage number. Each alone is forgettable; together they compound into what the player experiences as "a hit." **Layering** is the discipline of recognizing that combined visual weight is multiplicative, not additive.
+</Lede>
+
+## The canonical layer stack
+
+Almost every "big moment" in action games has this shape:
+
+<KeyPoints>
+  <KeyPoint title="The action" accent="cyan">
+    **What the game mechanically did.** A sword swung, a bullet fired, a spell cast. The animation that drives the moment.
+  </KeyPoint>
+  <KeyPoint title="The confirmation" accent="magenta">
+    **Particles, shader flashes, screen-wide effects** — the stack of responses that tell the player "yes, that worked." Usually 2-5 distinct effects per moment.
+  </KeyPoint>
+</KeyPoints>
+
+A sword slash in a polished action game is:
+
+1. **Sword animation** (the action — plays before hit)
+2. **Mesh-trail on the blade** (sells speed — starts with the swing)
+3. **Hit particles** at the impact point (burst on contact)
+4. **Hit flash** on the target (shader uniform; 100 ms)
+5. **Screen shake** (30 ms trauma, 400 ms decay)
+6. **Time-scale dip** (0.05× for 50 ms — "hitstop")
+7. **Damage number** (tween up, fade out)
+8. **Sound effect** (the audio layer; without it, none of the above works)
+
+Eight layers. Each one is cheap on its own; stacked, they form what the player perceives as "a single satisfying hit."
+
+## The temporal structure
+
+Layers aren't all at the same time. They're staggered — sometimes by just a few frames — across a ~400 ms window:
+
+```
+t=0ms    Swing starts, mesh trail begins accumulating
+t=150ms  Impact frame — particles fire, shader flash starts, shake starts, hitstop begins
+t=160ms  Damage number spawns
+t=200ms  Hitstop ends, normal time resumes
+t=250ms  Shader flash reaches zero
+t=450ms  Shake decays to zero; damage number tweening upward
+t=700ms  Damage number fades out
+```
+
+This staggering is what makes the hit feel **crisp** rather than **mushy**. Everything piled at t=150ms creates a single visual blob; staggered across 700 ms creates a *beat*.
+
+## The "add each layer; test" methodology
+
+Build hit effects iteratively:
+
+1. Start with just the sword animation. Note how flat it feels.
+2. Add hit particles. Better, but still weightless.
+3. Add the hit flash. Now it feels like the blow connected.
+4. Add screen shake. Now it has *impact*.
+5. Add hitstop. Now it has **weight**.
+6. Add damage number. Now it has *feedback*.
+7. Add sound. Now it's complete.
+
+Each layer on its own should be *barely noticeable*. If you can remove a layer without the effect feeling broken, the layer was doing too much. Good layers are subtractive-invisible — you miss them when they're gone, but couldn't describe what they were doing when they were there.
+
+## The organization — parent-child hierarchy
+
+A polished hit effect is usually organized as a reusable scene:
+
+```
+HitEffect (Node2D)
+  ├─ Particles (GPUParticles2D)
+  ├─ Flash (Sprite2D with ShaderMaterial)
+  ├─ Sound (AudioStreamPlayer)
+  └─ Script (controls sequencing)
+```
+
+The script orchestrates the layers:
+
+```gdscript title="res://vfx/hit_effect.gd"
+extends Node2D
+
+@onready var _particles: GPUParticles2D = $Particles
+@onready var _flash: Sprite2D = $Flash
+@onready var _sound: AudioStreamPlayer = $Sound
+
+signal finished
+
+func fire(hit_direction: Vector2, on_target: Node2D) -> void:
+    # Layer 1: particles burst
+    _particles.restart()
+
+    # Layer 2: shader flash on target
+    _flash_target(on_target, 0.1)
+
+    # Layer 3: sound
+    _sound.play()
+
+    # Layer 4: screen shake (via autoload)
+    CameraShake.shake(0.3, 0.4)
+
+    # Layer 5: hitstop (via Engine.time_scale)
+    await _hitstop(0.05, 0.05)
+
+    # Layer 6: damage number is instantiated by the caller after `finished`
+    finished.emit()
+
+func _hitstop(seconds: float, time_scale_during: float) -> void:
+    Engine.time_scale = time_scale_during
+    await get_tree().create_timer(seconds, true, false, true).timeout
+    Engine.time_scale = 1.0
+```
+
+Each `fire()` call composes the eight layers in the right order. The callers (enemies, bullets, spell effects) just instantiate this scene and call `fire()`.
+
+## Layering for non-hit events
+
+The same principle applies to any "moment" in your game:
+
+**Pickup:** sprite pop-up animation + poof particles + gold sparkle + UI counter spring + pickup sound + brief screen-tint. See [Pickup poof](/guide/recipes/pickup-poof).
+
+**Level transition:** screen fade + sound swell + particle wash at the edges + UI element introductions staggered over 500 ms.
+
+**Boss intro:** camera pan + screen shake on footstep + particle dust + bloom flare + music swell + speed lines that flash in and out. Every AAA boss fight's first 5 seconds is a layering tour de force.
+
+**Death:** character animation + dissolve shader + flash + particle debris + time-scale slowdown + respawn fade.
+
+<Callout variant="tip">
+  **Watch footage of other games at 0.1× speed.** Slow-motion reveals layer stacks beautifully. Hades, Celeste, Hollow Knight, Elden Ring — every big moment decomposes into 4-8 distinct visual and audio layers timed across 300-800 ms. Studying frame-by-frame is the fastest way to internalize the pattern.
+</Callout>
+
+## Common mistakes
+
+**Piling all layers at the same frame.** The effect explodes in the player's face with no structure. Stagger by 30-80 ms each so the eye can read them.
+
+**Layering without removing redundancy.** If your hit particles already include a screen flash AND you're layering a full-screen shader flash AND a UI screen-edge flash, you're tripling the same visual language. Pick one and make it strong.
+
+**Layering without a temporal arc.** The classic shape is **attack–peak–release**: build up over 100 ms, spike at 150-200 ms, decay for 400-500 ms. Layers all fired at once have no arc; layers across an arc feel *musical*.
+
+**Forgetting the sound layer.** VFX without SFX is always the weakest version of itself. Even a 40 ms click sample makes a visual effect feel more real. Budget audio as a first-class layer.
+
+## Mental model
+
+Layering is the **composition** dimension of VFX. Individual effects (particles, shaders, shake) are *notes*; layers are *chords*; the temporal arc is *rhythm*. A beginner plays one note and wonders why it doesn't sound like a song; a professional plays eight notes over 400 ms and the result transcends any single one. This is the discipline that separates flat VFX from game feel.

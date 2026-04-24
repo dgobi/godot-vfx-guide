@@ -1,0 +1,116 @@
+---
+title: "LUT color grading"
+group: "Post-Processing"
+description: "A Look-Up Texture is a single image that remaps every color in your scene. The cheapest, most expressive grading tool in Godot."
+---
+
+<Lede>
+  A **LUT** (Look-Up Table) is a 3D texture — typically authored as a 2D "slice grid" image — that maps any input RGB to an output RGB. Drop one on your `Environment` and the whole scene's color transforms to match a photographic style. Warm sunset, cold moonlight, sepia past, bleached horror — all a single 512×64 image swap away.
+</Lede>
+
+## How a LUT works
+
+Your scene produces RGB values. A LUT says: "for this input RGB, output *this* RGB." The table has entries for every possible input — 256³ is too many, so we sample on a 16×16×16 or 32×32×32 grid and interpolate. Godot stores this grid as a 2D image laid out in slices:
+
+```
+Slice 0 (blue=0):    [red=0..255 × green=0..255]
+Slice 1 (blue=16):   [red=0..255 × green=0..255]
+Slice 2 (blue=32):   [red=0..255 × green=0..255]
+...
+Slice 15 (blue=255): [red=0..255 × green=0..255]
+```
+
+A 16³ LUT is a 256×16 image (16 slices of 16×16). A 32³ LUT is a 1024×32 image (32 slices of 32×32). Higher resolution = finer color gradation. 16³ is fine for most styles; 32³ is for pixel-perfect grading.
+
+## Enabling LUT grading
+
+```gdscript title="res://vfx/lut_setup.gd"
+var env := Environment.new()
+
+env.adjustment_enabled = true
+env.adjustment_color_correction = preload("res://grading/warm_sunset.tres")
+
+# These three sliders also apply on top of the LUT
+env.adjustment_brightness = 1.05
+env.adjustment_contrast = 1.1
+env.adjustment_saturation = 1.0
+```
+
+Three `adjustment_*` properties tune the base scene *before* the LUT applies: brightness, contrast, saturation. Use these for fine-tuning; use the LUT for the big stylistic decision.
+
+## Authoring a LUT
+
+Start with the **identity LUT** — a 256×16 image where every pixel in slice N has blue = N × 16, red and green cycling through all values. Godot ships one or you can generate it yourself.
+
+1. Export an identity LUT as PNG from your DCC tool (Blender, Photoshop).
+2. Take a screenshot of a **representative scene** from your game (load a test level with characters, props, sky).
+3. Paste the identity LUT into the corner of the screenshot so it's visible.
+4. Apply color grading adjustments to the *entire image* in Photoshop / DaVinci / Affinity — curves, hue/saturation, color balance, tone.
+5. Crop the LUT area out. That's your graded LUT.
+6. Import it as `Texture2D`, set filter to `Linear`, use it as `adjustment_color_correction`.
+
+This "screenshot + LUT corner" workflow is standard across engines — it lets you grade using familiar tools, then apply the result to your game in real time.
+
+## Six grading styles to start from
+
+<KeyPoints>
+  <KeyPoint title="Warm sunset" accent="cyan">
+    Shift reds and yellows up; desaturate blues slightly. Gives any scene the "golden hour" feel. Good baseline for friendly outdoor zones.
+  </KeyPoint>
+  <KeyPoint title="Cold moonlight" accent="magenta">
+    Desaturate warms, boost blues and teals, slightly darken highlights. Night scenes, underwater, alien environments, melancholy moods.
+  </KeyPoint>
+</KeyPoints>
+
+Four more everyone reaches for:
+
+- **Desaturated** — pull all saturation ~30%. Film-grade realistic look. Matches "serious" AAA games.
+- **High contrast + crushed blacks** — pushes blacks to pure 0, whites to pure 1. Noir, stylized detective games.
+- **Bleach bypass** — desaturated warmth with high contrast. Horror, post-apocalyptic, stark environments.
+- **Sepia** — saturate toward warm brown, flatten blues. Memory sequences, historical flashbacks.
+
+A single scene can ship multiple LUTs and swap between them for area-specific moods.
+
+## Swapping LUTs at runtime
+
+```gdscript title="res://vfx/biome_grading.gd"
+extends WorldEnvironment
+
+const LUTS := {
+    "neutral": preload("res://grading/neutral.tres"),
+    "warm": preload("res://grading/warm_sunset.tres"),
+    "cold": preload("res://grading/cold_moonlight.tres"),
+    "horror": preload("res://grading/bleach_bypass.tres"),
+}
+
+func set_grading(style: String, blend_duration: float = 1.0) -> void:
+    # Godot doesn't support LUT crossfade natively, but you can blend brightness
+    # during the swap to hide the pop
+    var tween := create_tween()
+    tween.tween_property(environment, "adjustment_brightness", 0.7, blend_duration * 0.5)
+    tween.tween_callback(_apply_lut.bind(style))
+    tween.tween_property(environment, "adjustment_brightness", 1.0, blend_duration * 0.5)
+
+func _apply_lut(style: String) -> void:
+    environment.adjustment_color_correction = LUTS[style]
+```
+
+Godot 4 doesn't offer LUT cross-blending natively. The easiest workaround is to briefly dim → swap → restore, which disguises the transition as a fade.
+
+## Common mistakes
+
+**Over-graded LUTs** — the most common problem. Beginners push the curves too hard, pushing out skin tones and breaking faces. The most-used LUTs in shipped games are **subtle** — moving colors by 5-10% rather than transforming them wholesale. When in doubt, dial back.
+
+**Grading against the wrong reference.** If you grade using a single screenshot with a bright sky, the LUT may destroy indoor scenes (where there's no sky to reference). Always grade using a montage of representative scenes: interior, exterior, close-ups of characters, UI.
+
+**Inconsistent grading between scenes.** If zone A uses a warm LUT and zone B uses a cold one without a clear narrative reason, players perceive the inconsistency as a bug rather than a choice. Match grading to a deliberate gameplay or story distinction.
+
+**Forgetting to set filter to Linear.** If the LUT texture is imported with `Nearest` filtering, the grading bands hard between the grid steps. Always import LUTs with linear filtering enabled.
+
+<Callout variant="tip">
+  **The 0.5× rule.** Whatever LUT you think is right, apply it at half strength and see if that's enough. Most grading decisions overshoot — pulling back preserves detail and makes the effect feel intentional rather than applied.
+</Callout>
+
+## Mental model
+
+A LUT is a **recipe for turning every color in your game into a different color**. It's the cheapest, most expressive visual identity tool in your post-processing stack — a single 16 KB PNG file can redefine a scene's mood. Grade once per zone, ship as part of the level's environment preset, and let the grading carry the scene's emotional register without you having to tune each light and material individually.

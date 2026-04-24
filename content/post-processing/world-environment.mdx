@@ -1,0 +1,136 @@
+---
+title: "WorldEnvironment"
+group: "Post-Processing"
+description: "The node that owns every post-processing effect in your scene. Set it up once, and the rest of this section is tuning."
+---
+
+<Lede>
+  `WorldEnvironment` is the **single node** that holds the `Environment` resource governing your scene's post-processing pipeline — bloom, tonemapping, ambient light, fog, color correction, and every other screen-wide effect. One per scene (usually in the root), and every other page in this section is about **tuning its properties**.
+</Lede>
+
+## The minimum setup
+
+```gdscript title="res://level/main.gd"
+extends Node3D
+
+func _ready() -> void:
+    var env := Environment.new()
+
+    # Background — what fills pixels not hit by any geometry
+    env.background_mode = Environment.BG_SKY
+    env.sky = preload("res://sky.tres")
+
+    # Tonemap — how HDR values are compressed into 0..1 display range
+    env.tonemap_mode = Environment.TONE_MAPPER_ACES
+    env.tonemap_exposure = 1.0
+
+    # Apply via a WorldEnvironment node
+    var we := WorldEnvironment.new()
+    we.environment = env
+    add_child(we)
+```
+
+Three essentials before you tune anything:
+
+1. **Background mode** — usually `BG_SKY` for outdoor, `BG_COLOR` for UI-only scenes, `BG_CLEAR_COLOR` to use the project's base clear color.
+2. **Tonemap mode** — pick one (ACES is the modern default; LINEAR is editor-friendly for art reference).
+3. **Ambient light** — either baked via the sky, a constant color, or disabled (for fully shaded scenes).
+
+## One WorldEnvironment, many subsystems
+
+Every post-processing page in this guide is really a page about one property group on `Environment`:
+
+| Property group | This guide's page |
+|---|---|
+| `glow_*` | [Bloom tuning](/guide/post-processing/bloom) |
+| `adjustment_*` | [LUT color grading](/guide/post-processing/lut-grading) |
+| `sdfgi_*`, `ssil_*`, `ssao_*` | Out of scope — read the Godot 4 global illumination docs |
+| `fog_*`, `volumetric_fog_*` | Out of scope — atmospheric fog sits outside VFX |
+| `tonemap_*` | Briefly covered here |
+| `background_*` | Briefly covered here |
+
+The 2D pipeline is similar but applies through `CanvasItem` materials and `BackBufferCopy` nodes — no `WorldEnvironment` needed for 2D-only post-processing. This section focuses on 3D.
+
+## Tonemap — the property nobody tunes but everyone needs
+
+The tonemap decides how HDR colors (values above 1.0) compress into the display's 0..1 range. Wrong choice makes bloom look blown out, colors look washed, or highlights look muddy.
+
+<KeyPoints>
+  <KeyPoint title="TONE_MAPPER_LINEAR" accent="cyan">
+    Passthrough — no compression. Values above 1.0 clip to white. Useful for stylized/pixel-art games where you want predictable 1-to-1 color. **Avoid for HDR scenes** — blowouts will be harsh.
+  </KeyPoint>
+  <KeyPoint title="TONE_MAPPER_ACES" accent="magenta">
+    Industry-standard filmic curve. Gracefully compresses highlights, preserves shadow detail, makes HDR + bloom look natural. **Default choice** for any scene with `glow_enabled`.
+  </KeyPoint>
+</KeyPoints>
+
+Two more: `TONE_MAPPER_FILMIC` (older filmic curve — similar to ACES but slightly warmer) and `TONE_MAPPER_REINHARD` (simpler, cheaper, slightly flatter). Pick ACES unless you have a specific reason to deviate.
+
+## `tonemap_exposure` — the global brightness knob
+
+```gdscript title="res://vfx/day_night_cycle.gd"
+# Morning — dim
+environment.tonemap_exposure = 0.7
+
+# Noon — normal
+environment.tonemap_exposure = 1.0
+
+# Midnight — very dim for a moonlit look
+environment.tonemap_exposure = 0.35
+```
+
+Tweening this over time is how you do day/night transitions cheaply — no lighting changes required, just a gradual re-exposure of the whole scene. Combine with a sky-tint tween for a night-sky color shift.
+
+<Callout variant="tip">
+  **Exposure tweening is cheaper than re-lighting.** For a time-of-day cycle on a 2D game, a 15-second tween of `tonemap_exposure` from 1.0 to 0.3 with a simultaneous sky color shift replaces complicated lighting rigs. The shadows don't change (which is fine — the sun angle in 2D is usually painted in), but the *mood* absolutely does.
+</Callout>
+
+## Multiple environments — biome transitions
+
+You can swap the `environment` resource at runtime to transition between biomes:
+
+```gdscript title="res://vfx/biome_switcher.gd"
+extends WorldEnvironment
+
+const OUTDOOR_ENV := preload("res://env/outdoor.tres")
+const CAVE_ENV := preload("res://env/cave.tres")
+const DUNGEON_ENV := preload("res://env/dungeon.tres")
+
+func enter_biome(biome: String) -> void:
+    match biome:
+        "outdoor":
+            environment = OUTDOOR_ENV
+        "cave":
+            environment = CAVE_ENV
+        "dungeon":
+            environment = DUNGEON_ENV
+```
+
+Each resource can have its own sky, fog, bloom intensity, color grading LUT, etc. Swapping is cheap (the properties transfer at once), so you can use this as a per-zone mood change.
+
+## `CameraAttributesPractical` — per-camera overrides
+
+A less-known feature of Godot 4: `Camera3D` has a `camera_attributes` resource that can override certain post-processing values **for a specific camera**. The master WorldEnvironment handles the scene; per-camera attributes let a cinematic camera briefly re-expose and re-bloom for a cutscene without touching the main environment.
+
+```gdscript title="res://cinema/cutscene_camera.gd"
+extends Camera3D
+
+func _ready() -> void:
+    var attrs := CameraAttributesPractical.new()
+    attrs.exposure_multiplier = 1.4
+    attrs.dof_blur_far_enabled = true
+    attrs.dof_blur_far_distance = 12.0
+    camera_attributes = attrs
+```
+
+Use sparingly — per-camera overrides can be confusing to debug. Reserve them for one-off cinematic moments.
+
+## Gotchas
+
+- **`WorldEnvironment` must be a direct child of your scene root** (or in an autoload) — nested ones later in the tree can silently take over, producing inconsistent looks between scenes.
+- **2D scenes ignore most `Environment` properties.** Glow, tonemap, SSAO are 3D-only. For 2D post-processing, use `CanvasItemMaterial` shaders or a full-screen `ColorRect` with a shader.
+- **Stacking multiple effects compounds cost.** Glow + SSAO + SSR + volumetric fog + color adjustment is expensive. Each is cheap; the sum is not. Profile when you combine three or more post-processing effects.
+
+## Mental model
+
+`WorldEnvironment` is **the single source of truth for how the scene is displayed**. Every other post-processing page in this section tunes a subset of its properties. Nail the tonemap and exposure first (they affect everything else), then layer on glow/color/fog as your scene's mood demands. The environment is usually a one-time setup per scene — get it right in the root scene, and the rest is tuning.

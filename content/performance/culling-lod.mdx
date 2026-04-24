@@ -1,0 +1,181 @@
+---
+title: "Culling & LOD"
+group: "Performance"
+description: "If the player can't see it, don't simulate it. The one-line optimization most games skip."
+---
+
+<Lede>
+  A `GPUParticles2D` off-camera is still running its simulation — every frame, every particle, updating position and lifetime — just **not rendering**. That's 90% of the cost for 0% of the visible benefit. Culling stops the simulation entirely when the player isn't looking. LOD (Level of Detail) reduces the simulation's *intensity* when particles are far from the camera. Together they claim back most of the perf you're spending on things nobody sees.
+</Lede>
+
+## The default behavior
+
+Godot's default is generous: **emitters simulate whether or not they're visible**. This is a correct default for gameplay (particles that cross the screen from offscreen should exist before the player sees them) but a bad default for performance in levels with many ambient emitters.
+
+To check whether this is costing you, open the profiler in a scene with lots of emitters and note the frame cost. Temporarily set `emitting = false` on all emitters outside the camera and re-profile. The delta is the simulation cost you can reclaim.
+
+## Two mechanisms
+
+<KeyPoints>
+  <KeyPoint title="VisibleOnScreenNotifier2D / 3D" accent="cyan">
+    A node that emits `screen_entered` / `screen_exited` signals. Attach to an emitter; wire the signals to toggle `emitting`. **Automatically** turns emitters on and off as the camera moves.
+  </KeyPoint>
+  <KeyPoint title="VisibleOnScreenEnabler2D / 3D" accent="magenta">
+    A **higher-level** variant that directly enables/disables a target node based on screen visibility. No signal wiring needed. Use this for most cases.
+  </KeyPoint>
+</KeyPoints>
+
+The enabler is the modern preferred API:
+
+```
+GPUParticles2D (your emitter)
+  └─ VisibleOnScreenEnabler2D
+      rect = Rect2(-64, -64, 128, 128)   # Covers the emitter's reach
+      enable_node_path = ".."             # Path to the emitter
+      enable_mode = ENABLE_MODE_WHEN_PAUSED
+```
+
+The `rect` defines the 2D region that, when intersected by the camera, "activates" the node. Set it to roughly cover the expected particle spread (not just the emitter origin — particles travel outward).
+
+## The `enable_mode` values
+
+- `ENABLE_MODE_INHERIT` — the enabler modifies `process_mode` on the target. Target pauses (stops `_process()`) when not visible.
+- `ENABLE_MODE_ALWAYS` — always enabled (effectively disables the enabler; useful for temporary debug).
+- `ENABLE_MODE_WHEN_PAUSED` — enabled only when the game tree is paused. Useful for menu-visible effects.
+
+For most VFX, `ENABLE_MODE_INHERIT` is correct — the emitter pauses its simulation when offscreen.
+
+## Manual culling for precise control
+
+If the enabler's `rect` isn't expressive enough (or you want to gate on more than camera visibility — e.g., player proximity), roll your own:
+
+```gdscript title="res://vfx/manual_culler.gd"
+extends GPUParticles2D
+
+@export var cull_distance: float = 600.0
+@export var cull_check_interval: float = 0.5  # Don't check every frame
+
+var _time_since_check: float = 0.0
+var _desired_emit: bool = true
+
+func _process(delta: float) -> void:
+    _time_since_check += delta
+    if _time_since_check >= cull_check_interval:
+        _time_since_check = 0.0
+        _maybe_toggle()
+
+func _maybe_toggle() -> void:
+    var cam := get_viewport().get_camera_2d()
+    if not cam: return
+    var dist := global_position.distance_to(cam.global_position)
+    var should_emit := dist < cull_distance and _desired_emit
+    if emitting != should_emit:
+        emitting = should_emit
+```
+
+Checking every 0.5 s is cheap and avoids per-frame overhead. For a scene with 50 ambient emitters, this adds ~0.1 ms per second of CPU cost instead of per-frame overhead.
+
+## LOD — reducing cost without disabling
+
+Distance-based LOD reduces simulation *intensity*, keeping the effect visible at lower cost:
+
+```gdscript title="res://vfx/particle_lod.gd"
+extends GPUParticles2D
+
+@export var full_detail_distance: float = 300.0
+@export var cull_distance: float = 900.0
+@export var original_amount: int = 200
+
+func _ready() -> void:
+    original_amount = amount
+
+func _process(_delta: float) -> void:
+    var cam := get_viewport().get_camera_2d()
+    if not cam: return
+    var dist := global_position.distance_to(cam.global_position)
+
+    if dist > cull_distance:
+        emitting = false
+        return
+
+    emitting = true
+    # Linear falloff from full_detail_distance to cull_distance
+    var t := clampf(
+        (dist - full_detail_distance) / (cull_distance - full_detail_distance),
+        0.0, 1.0
+    )
+    amount_ratio = 1.0 - t * 0.75  # 100% at close, 25% at max visible distance
+```
+
+The `amount_ratio` uniform (added in Godot 4.2) scales the particle count **without recreating the emitter**. Close to the camera, full density; far away, reduced density. The visual quality drops proportionally, but at viewing distances that usually makes the effect *less noticeable anyway*.
+
+## 3D — `VisibilityRange` on the emitter
+
+In 3D, the `VisibilityRange` feature on any `VisualInstance3D` provides distance-based culling without scripts:
+
+```gdscript title="res://vfx/3d_lod.gd"
+extends GPUParticles3D
+
+func _ready() -> void:
+    # Full detail at 0-30m
+    visibility_range_begin = 0.0
+    visibility_range_begin_margin = 2.0
+
+    # Hide at >60m
+    visibility_range_end = 60.0
+    visibility_range_end_margin = 5.0
+
+    # Crossfade between
+    visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+```
+
+Beyond `visibility_range_end`, the emitter is hidden. Between `end_margin` and `end`, it fades in/out. This is distance-based only — not frustum-based. Combine with a `VisibleOnScreenEnabler3D` for both.
+
+See [Visibility & culling (3D)](/guide/gpu-particles-3d/visibility-culling) for the 3D AABB setup.
+
+## Multi-level LOD
+
+For hero effects that must be "always on" but expensive, ship multiple LOD variants:
+
+```gdscript title="res://vfx/lod_switcher.gd"
+extends Node2D
+
+@export var high_lod_scene: PackedScene
+@export var low_lod_scene: PackedScene
+@export var lod_distance: float = 500.0
+
+var _current: Node2D
+
+func _process(_delta: float) -> void:
+    var cam := get_viewport().get_camera_2d()
+    if not cam: return
+    var dist := global_position.distance_to(cam.global_position)
+    var want_high := dist < lod_distance
+
+    if (_current is not Node and want_high) or (_current == null):
+        _swap_to(high_lod_scene if want_high else low_lod_scene)
+    # etc.
+```
+
+Common LOD splits:
+
+- **High LOD** (close): 500 particles, trails, complex shader
+- **Medium LOD** (mid distance): 200 particles, no trails, simple shader
+- **Low LOD** (far): 50 particles, simple billboard, no shader
+- **None** (beyond cull distance): hidden
+
+For 2D games with hundreds of ambient emitters (torches, fireflies, magical runes), this is often the difference between 60fps and 40fps on low-end hardware.
+
+## The big-world gotcha
+
+In open-world games, **every ambient emitter in every zone sums up**. A world with 200 torches, 50 fireflies, 30 waterfalls, and 20 ambient magic nodes = 300 emitters. Without culling: 300 simulations every frame, ~10 ms of pure simulation cost on a mid-range device. With culling: 20-40 active at any time, ~1 ms.
+
+**Every ambient emitter needs a visibility notifier.** Non-negotiable for shipping.
+
+## Performance of the notifiers themselves
+
+`VisibleOnScreenEnabler*` nodes are cheap — they use spatial hashing internally. 1000+ active enablers is fine. Don't avoid them out of fear of overhead; they're one of the cheapest perf wins available.
+
+## Mental model
+
+Culling is the **"don't do work nobody sees"** discipline applied to VFX. Most other optimizations trade visual quality for performance; culling trades nothing — the hidden effect is unchanged, it's just not simulated. Ship culling by default on every ambient emitter. Reserve "always on" simulation for effects that are genuinely supposed to produce visible state when the camera returns (particles that should have accumulated mid-air, a lava flow that's been running the whole time). For everything else — most things — cull aggressively.

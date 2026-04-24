@@ -1,0 +1,127 @@
+---
+title: "CRT & scanlines"
+group: "Post-Processing"
+description: "The post-processing stack for pixel-art games that want to feel like old hardware."
+---
+
+<Lede>
+  A CRT shader simulates the **visual artifacts of a CRT television** — scan lines, subtle vignette, slight curvature, phosphor glow. Applied tastefully to a pixel-art game, it transforms the look from "crisp pixels on an LCD" to "pixels rendered on authentic hardware." The shader stack isn't short, but each piece is cheap and independently toggleable.
+</Lede>
+
+## The layered effect
+
+A convincing CRT pass stacks four things:
+
+<KeyPoints>
+  <KeyPoint title="Scan lines" accent="cyan">
+    Horizontal dark bands at regular intervals. The *signature* CRT artifact — everything else is supporting detail. Density should roughly match the viewport's rendered Y resolution (240 lines → 240 scan lines).
+  </KeyPoint>
+  <KeyPoint title="Phosphor mask" accent="magenta">
+    Slight RGB subpixel tinting — the dot matrix CRTs used to display color. Subtle at game resolution; noticeable at high zoom. Looks like tiny vertical RGB stripes.
+  </KeyPoint>
+</KeyPoints>
+
+Plus two corrections:
+
+- **Slight barrel distortion** (&lt;1% at corners) — CRT tubes were curved; the rendered image looks wrong on a flat screen without at least a token distortion.
+- **Edge vignette** — CRTs darkened at their corners. A subtle radial gradient sells "glass tube."
+
+## The full shader
+
+Apply to a full-screen `ColorRect` above your pixel-art scene:
+
+```gdscript title="res://vfx/crt.gdshader"
+shader_type canvas_item;
+render_mode blend_mix, unshaded;
+
+uniform float scanline_density : hint_range(60.0, 400.0) = 240.0;
+uniform float scanline_strength : hint_range(0.0, 0.6) = 0.15;
+uniform float phosphor_strength : hint_range(0.0, 0.5) = 0.1;
+uniform float curvature : hint_range(0.0, 0.1) = 0.02;
+uniform float vignette_strength : hint_range(0.0, 1.0) = 0.3;
+
+vec2 curve_uv(vec2 uv) {
+    vec2 centered = uv - 0.5;
+    float r2 = dot(centered, centered);
+    return centered * (1.0 + r2 * curvature) + 0.5;
+}
+
+void fragment() {
+    vec2 uv = curve_uv(UV);
+
+    // Discard pixels outside the curved region (gives black bezel)
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        COLOR = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    vec4 base = texture(SCREEN_TEXTURE, uv);
+
+    // Scan lines
+    float scan = 1.0 - scanline_strength * (0.5 + 0.5 * sin(uv.y * scanline_density * 6.2831));
+
+    // Phosphor: alternate RGB per pixel column
+    vec3 phosphor = vec3(1.0);
+    float pixel_x = mod(uv.x * scanline_density, 3.0);
+    if (pixel_x < 1.0) phosphor = vec3(1.0 + phosphor_strength, 1.0 - phosphor_strength, 1.0 - phosphor_strength);
+    else if (pixel_x < 2.0) phosphor = vec3(1.0 - phosphor_strength, 1.0 + phosphor_strength, 1.0 - phosphor_strength);
+    else phosphor = vec3(1.0 - phosphor_strength, 1.0 - phosphor_strength, 1.0 + phosphor_strength);
+
+    // Vignette
+    vec2 centered = UV - 0.5;
+    float vignette = 1.0 - vignette_strength * dot(centered, centered);
+
+    COLOR = vec4(base.rgb * scan * phosphor * vignette, 1.0);
+}
+```
+
+## Scan line density matters
+
+Scan line density is the single most important knob for feel:
+
+- **240 lines** — matches a standard definition CRT (NTSC). Classic Super Nintendo / Genesis look.
+- **480 lines** — VGA / early LCD era. Finer, cleaner.
+- **Viewport Y resolution** — every pixel gets a line. Very sharp; arguably *too* correct.
+
+For pixel-art games rendered at 320×180 and scaled up 4× to 1280×720, set `scanline_density = 180` (one scan line per rendered pixel row) or `360` (one per every other displayed row). Anything above ~500 makes scan lines invisible — you may as well skip the effect.
+
+## Making the CRT look optional
+
+CRT shaders are divisive. Some players love the authenticity, some hate the blur. Ship it as a toggleable setting:
+
+```gdscript title="res://vfx/crt_toggle.gd"
+extends CanvasLayer
+
+@onready var _crt: ColorRect = $CRTOverlay
+
+func set_crt_enabled(enabled: bool) -> void:
+    _crt.visible = enabled
+    ProjectSettings.set_setting("graphics/crt_enabled", enabled)
+
+func set_crt_intensity(factor: float) -> void:
+    # Let players dial it back even when enabled
+    var mat := _crt.material as ShaderMaterial
+    mat.set_shader_parameter("scanline_strength", 0.15 * factor)
+    mat.set_shader_parameter("phosphor_strength", 0.1 * factor)
+    mat.set_shader_parameter("curvature", 0.02 * factor)
+```
+
+## Variations
+
+**Pixel-perfect (no CRT):** disable the whole shader. Crisp pixels on LCD. What most modern players default to.
+
+**Plasma / LCD monitor (not CRT):** drop `scanline_strength` to 0.05 and increase `phosphor_strength` — simulates a higher-end display tube without the heavy scan-line look.
+
+**Arcade monitor (higher contrast):** bump vignette and curvature. Pair with color grading via [LUT color grading](/guide/post-processing/lut-grading) using a warmer palette. Reads as "arcade cabinet."
+
+**NTSC composite cable (the unholy look):** add horizontal RGB phase noise and slight vertical jitter. This is niche but gives you authentic early-90s TV character when it's wanted.
+
+## Gotchas
+
+- **Sample rate must match pixel density.** If your game renders at 320×180 upscaled to 1080p, the scan lines should lock to the game's native Y resolution (180), not the display's (1080). Otherwise aliasing produces moire patterns when the player resizes the window.
+- **Subpixel tinting only works at integer scale.** If your game is rendered at fractional scale (1.5× or 2.33×), the per-pixel phosphor columns don't align with actual displayed pixels and produce shimmer. Pin the game to integer zoom.
+- **Performance is fine on modern hardware but noticeable on mobile.** Budget ~1ms per frame on integrated graphics. Let players disable it independently from other post-processing.
+
+## Mental model
+
+A CRT shader is **a post-processing layer that reintroduces the imperfections of older display hardware**. Four effects (scan lines, phosphor, curvature, vignette) stack to simulate one old display. Each is optional; each can be dialed individually. Ship it as a toggle, expose the intensity to players, and let the pixel-art enthusiasts have their authentic look while everyone else plays on their crisp LCDs.

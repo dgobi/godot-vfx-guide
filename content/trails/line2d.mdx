@@ -1,0 +1,140 @@
+---
+title: "Line2D trails"
+group: "Trails & Motion"
+description: "The cheapest trail in Godot. A polyline with a texture along its length. 80% of 2D trails, 0% of the extra machinery."
+---
+
+<Lede>
+  Before reaching for particles or mesh strips, consider the humble `Line2D` — a node that draws a **polyline connecting a series of points**. Feed it a fresh position every frame, trim old points by age, and you have a trail. For sword arcs, projectile paths, cursor ribbons, and any motion-line effect, Line2D is often the right answer and always the cheapest.
+</Lede>
+
+## The minimum example
+
+```gdscript title="res://vfx/line2d_trail.gd"
+extends Line2D
+
+@export var trail_duration: float = 0.3
+@export var max_points: int = 30
+
+var _ages: Array[float] = []
+
+func _ready() -> void:
+    default_color = Color(0.13, 0.83, 0.93)
+    width = 6.0
+    joint_mode = Line2D.LINE_JOINT_ROUND
+
+func _process(delta: float) -> void:
+    # Add the current global position to the polyline
+    add_point(global_position)
+    _ages.append(0.0)
+
+    # Trim
+    while get_point_count() > max_points:
+        remove_point(0)
+        _ages.pop_front()
+
+    # Age all points, drop dead ones
+    for i in range(_ages.size() - 1, -1, -1):
+        _ages[i] += delta
+        if _ages[i] > trail_duration:
+            remove_point(i)
+            _ages.remove_at(i)
+```
+
+Attach this script to a `Line2D` node and parent the whole thing under any moving sprite. The line now follows the sprite's motion with a short tail.
+
+## The three properties that shape the look
+
+<KeyPoints>
+  <KeyPoint title="width + width_curve" accent="cyan">
+    `width` is the base thickness. `width_curve` is a Curve resource that tapers the line along its length — usually 1.0 at the head, 0.0 at the tail. A tapered trail reads as "fading to nothing"; a constant-width trail reads as "tape."
+  </KeyPoint>
+  <KeyPoint title="default_color + gradient" accent="magenta">
+    `default_color` sets a single color. `gradient` (a Gradient resource) shifts the color along the line — e.g. white at the head fading to cyan at the tail. Paints the trail's "mood" entirely in data.
+  </KeyPoint>
+</KeyPoints>
+
+Plus `texture` + `texture_mode` for applying a striped or patterned texture along the line's length. Great for glowing energy ribbons.
+
+## When to reach for Line2D (instead of something fancier)
+
+Three signals it's the right tool:
+
+1. **The trail has a clear "head" and "tail"** and doesn't need to fan out or diverge. A sword slash, a projectile path, a cursor ribbon — these have a single spatial line.
+2. **You want *pixel-precise* geometry**. The polyline connects exactly where you told it; no simulation, no noise, no latency.
+3. **You need it to update every frame at low cost**. Line2D adds maybe 0.05 ms per instance on modern hardware. A whole scene of them is still free.
+
+Pushing Line2D further than this gets ugly quickly. When to switch:
+
+- **Multi-branching trails** (lightning forks, spell rays splitting): reach for multiple Line2Ds or procedural meshes.
+- **Trails with glow / additive blending** at the ends: you *can* set `Line2D.material` to a `CanvasItemMaterial` with `BLEND_MODE_ADD`, but [Mesh trails](/guide/trails/mesh-trails) give better control over the glow shape.
+- **Organic fuzzy trails** (smoke, fire, dust): reach for [Particle trails](/guide/gpu-particles-2d/trails) instead.
+
+## Width curve — the single best upgrade
+
+The default Line2D has constant width. Assign a `width_curve` to make the line taper:
+
+```gdscript title="res://vfx/line2d_tapered.gd"
+extends Line2D
+
+func _ready() -> void:
+    # Load a curve that goes from 1.0 at point 0 (head) to 0.0 at point 1 (tail)
+    width_curve = preload("res://vfx/curves/taper_to_zero.tres")
+```
+
+This transforms a "pipe dragging behind a sprite" look into a "motion blur streak." Single biggest visual upgrade for 3 minutes of work.
+
+## Gradient — color along the line
+
+```gdscript title="res://vfx/line2d_gradient.gd"
+extends Line2D
+
+func _ready() -> void:
+    var g := Gradient.new()
+    g.set_color(0, Color.WHITE)          # Head
+    g.set_offset(0, 0.0)
+    g.add_point(1.0, Color(0.13, 0.83, 0.93, 0.0))  # Tail, cyan fading to transparent
+    gradient = g
+```
+
+The head (point 0) is always the most recently added point. The tail (point 1) is the oldest. Combine gradient + width_curve for a *glowing* head that fades to *invisible* tail — the universal "comet" look.
+
+## Setting it up as a child of a moving sprite
+
+```
+Character (Node2D)
+  ├─ Sprite2D
+  └─ Line2D  (this one tracks the character's motion)
+```
+
+Important: **Set the Line2D's `top_level = true`** or its polyline will be drawn in the character's local coordinate space, which produces the "line follows character perfectly with no gap" bug. With `top_level = true`, the Line2D uses global coordinates, and `add_point(global_position)` paints its trail correctly in world space.
+
+```gdscript title="res://vfx/trail_child.gd"
+extends Line2D
+
+func _ready() -> void:
+    top_level = true  # Critical — render in world space, not parent's local space
+    # ... add_point logic ...
+```
+
+## Performance tuning
+
+Line2D is cheap but not free. For very long trails, keep `max_points` under 60 or so. The cost grows linearly with point count — each point is a mesh vertex pair, and the inner-joint math (especially with `LINE_JOINT_ROUND`) adds overhead.
+
+**`LINE_JOINT_BEVEL`** and `LINE_JOINT_ROUND` look better on sharp corners but add cost. For trails with smooth motion, `LINE_JOINT_SHARP` (the default) is fine.
+
+## Variations
+
+**Fade-out on stop** — when the emitter stops moving, you want the existing trail to fade rather than suddenly disappear. Tween `default_color.a` (or the gradient's alpha) from 1.0 to 0.0 over the trail duration when motion stops.
+
+**Segment-specific colors** — Line2D doesn't natively support per-point alpha, but you can fake it by updating the gradient's points to push the "cut-off" toward the head as older points age out. Marginally hacky, but it gives you per-segment fade within a single Line2D.
+
+**Procedural jitter** — adding small random offsets to each `add_point` call makes the trail look "electric" rather than smooth. Pair with a tight color palette for magic projectiles.
+
+<Callout variant="tip">
+  **For trails that need to live longer than the node:** reparent the Line2D to the world root before the sprite dies. The trail continues to exist and fade on its own, like a residual echo. Common trick for explosion-projectile paths that persist briefly after the projectile lands.
+</Callout>
+
+## Mental model
+
+Line2D is **a polyline that remembers recent positions**. It's the Camry of trail effects — unglamorous, reliable, covers most use cases. Master the width curve + gradient combo and you'll ship 80% of your game's trail work with this one node. The flashier mesh strips and particle ribbons are for the last 20% where Line2D's geometric simplicity shows through.

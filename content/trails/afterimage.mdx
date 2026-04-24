@@ -1,0 +1,157 @@
+---
+title: "Afterimage effect"
+group: "Trails & Motion"
+description: "Duplicate the sprite behind itself, fade the copies. The 'dash' effect, the 'speed' effect, the 'ghostly' effect."
+---
+
+<Lede>
+  An afterimage is a **stack of fading duplicates of a sprite** trailing behind it — every 50 ms or so you snapshot the sprite's current frame, spawn a faded copy at the current position, and let it age out over ~200 ms. The effect is cheaper than it looks and reads as *speed* before the player consciously processes it.
+</Lede>
+
+## The implementation
+
+Afterimages are a composition pattern, not a built-in Godot node. The pattern:
+
+1. Every N milliseconds while moving, instantiate a `Sprite2D` that copies the source's `texture`, `frame` (for `AnimatedSprite2D`), and `modulate`.
+2. Add it to a sibling node so it doesn't inherit the source's transform.
+3. Tween its `modulate.a` from (e.g.) 0.6 to 0.0 over ~250 ms, then `queue_free()`.
+
+```gdscript title="res://vfx/afterimage_trail.gd"
+extends CharacterBody2D
+
+@export var spawn_interval: float = 0.05
+@export var afterimage_lifetime: float = 0.25
+@export var afterimage_modulate: Color = Color(0.4, 0.8, 1.0, 0.6)
+
+@onready var _sprite: AnimatedSprite2D = $AnimatedSprite2D
+var _time_since_spawn: float = 0.0
+
+func _physics_process(delta: float) -> void:
+    if velocity.length() > 80.0:
+        _time_since_spawn += delta
+        if _time_since_spawn >= spawn_interval:
+            _time_since_spawn = 0.0
+            _spawn_afterimage()
+    else:
+        _time_since_spawn = 0.0
+
+func _spawn_afterimage() -> void:
+    # Instantiate a bare Sprite2D snapshot of the current animation frame
+    var ghost := Sprite2D.new()
+    ghost.texture = _sprite.sprite_frames.get_frame_texture(
+        _sprite.animation,
+        _sprite.frame
+    )
+    ghost.global_position = _sprite.global_position
+    ghost.flip_h = _sprite.flip_h
+    ghost.modulate = afterimage_modulate
+    ghost.z_index = z_index - 1  # Draw behind the live character
+
+    get_parent().add_child(ghost)
+
+    # Fade and remove
+    var tween := ghost.create_tween()
+    tween.tween_property(ghost, "modulate:a", 0.0, afterimage_lifetime)
+    tween.tween_callback(ghost.queue_free)
+```
+
+Attach to a `CharacterBody2D` and the sprite grows an afterimage trail when moving fast.
+
+## The four parameters that shape the look
+
+<KeyPoints>
+  <KeyPoint title="spawn_interval" accent="cyan">
+    How often a new ghost is spawned. 50 ms (20/s) gives a smooth stream. 100 ms (10/s) gives visible "ghost frames." 200 ms gives a slideshow look — more stylized, more evocative.
+  </KeyPoint>
+  <KeyPoint title="afterimage_modulate" accent="magenta">
+    The tint applied to each ghost. Usually a semi-transparent cool color — cyan, blue, violet. Reads as "energy residue." A warm red/orange tint reads as "damaged afterimage"; pure white reads as "teleport effect."
+  </KeyPoint>
+</KeyPoints>
+
+Two more:
+
+- **`afterimage_lifetime`** — how long a single ghost fades. 150-300 ms is typical. Longer lifetimes mean more ghosts coexist, making the trail *denser*.
+- **Speed threshold** — `velocity.length() > 80.0` in the example. Below that, no afterimages spawn. Prevents a stationary character from accumulating a static pile of ghosts.
+
+## Variations on the theme
+
+**Dash-only afterimages** — spawn all N ghosts at once when a dash starts, not continuously. Gives a crisp "snapshot burst" that reads as a single visual beat:
+
+```gdscript title="res://vfx/dash_afterimage.gd"
+func perform_dash(direction: Vector2) -> void:
+    # Spawn 5 ghosts at even intervals along the dash distance
+    var steps := 5
+    for i in steps:
+        var t := float(i) / float(steps - 1)
+        var ghost_pos := position.lerp(position + direction * dash_distance, t)
+        _spawn_afterimage_at(ghost_pos, lifetime = 0.4 - t * 0.2)
+
+    # Then do the actual dash
+    velocity = direction * dash_speed
+```
+
+**Color-shifted afterimages** — each ghost gets a slightly different tint, producing a rainbow trail. Great for "power up" moments:
+
+```gdscript
+func _spawn_afterimage() -> void:
+    # ... create ghost ...
+    ghost.modulate = Color.from_hsv(
+        (Time.get_ticks_msec() * 0.001) * 0.3, # slowly rotating hue
+        0.8, 1.0, 0.6
+    )
+```
+
+**Ghost with shader variants** — instead of plain modulate, apply a [hologram shader](/guide/shaders/hologram) or [dissolve](/guide/shaders/dissolve) to each ghost. The trail becomes *glitchy* rather than smooth — great for phase / teleport effects.
+
+## When afterimages are the right answer
+
+Three signals it's the right tool:
+
+1. **The effect needs to preserve character silhouette.** Unlike particles (blobs) or mesh trails (ribbons), afterimages echo the *exact* sprite shape — you read the ghost as "same character, frozen a moment ago."
+2. **The source is animated.** With an `AnimatedSprite2D`, each ghost captures a different frame, giving the trail kinetic energy that matches the character's animation. This is impossible to replicate with particles.
+3. **You want non-ambient presence.** Afterimages say "I moved through here"; trails and particles say "motion happened here." The first is a stronger, more specific statement.
+
+## Object-pool the ghosts
+
+Spawning/freeing `Sprite2D` every 50 ms while moving is wasteful. Pool them:
+
+```gdscript title="res://vfx/afterimage_pool.gd"
+extends Node
+
+const POOL_SIZE := 20
+
+var _pool: Array[Sprite2D] = []
+
+func _ready() -> void:
+    for i in POOL_SIZE:
+        var ghost := Sprite2D.new()
+        ghost.visible = false
+        add_child(ghost)
+        _pool.append(ghost)
+
+func get_ghost() -> Sprite2D:
+    for g in _pool:
+        if not g.visible:
+            g.visible = true
+            return g
+    return _pool[0]  # Overflow — reuse oldest
+
+func release_ghost(ghost: Sprite2D) -> void:
+    ghost.visible = false
+    ghost.modulate.a = 1.0
+    ghost.texture = null
+```
+
+See [Object pooling for VFX](/guide/composition/object-pooling) for the full pattern.
+
+## Performance
+
+Afterimages are cheap per-ghost but can add up. A trail of 5 ghosts at any given time is free. A trail of 20 ghosts (long duration, fast spawn interval) starts showing on the profile, especially with shader materials. Usual budget:
+
+- **1–5 concurrent ghosts per character:** free
+- **6–15:** fine on modern hardware, trim for mobile
+- **16+:** pool aggressively; consider switching to a shader that renders the trail as a single mesh instead
+
+## Mental model
+
+An afterimage is **character silhouette memory**. Every other trail technique abstracts the character's motion into a line or a cloud; afterimages preserve the character's shape, just *earlier*. Reach for them when the motion-through-space is part of the storytelling (dashes, teleports, speed power-ups). For everything else, the cheaper trail techniques carry the weight.

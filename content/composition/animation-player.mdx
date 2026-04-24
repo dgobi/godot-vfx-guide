@@ -1,0 +1,137 @@
+---
+title: "AnimationPlayer orchestration"
+group: "Composition"
+description: "AnimationPlayer isn't just for sprite animation. For VFX, it's the timeline editor you already have — use it."
+---
+
+<Lede>
+  `AnimationPlayer` is usually the first node beginners reach for when animating a sprite's walk cycle — and usually the last node they think of for VFX. **That's a mistake.** Any multi-step VFX moment (hit, pickup, dash, explosion) is a timeline of triggered events, which is exactly what `AnimationPlayer` exists to orchestrate. One node can replace a spiderweb of tweens and `await`s, and it gives you **scrubbable, editable** timelines in the editor.
+</Lede>
+
+## What AnimationPlayer can track
+
+`AnimationPlayer` animates **any property of any node** in its scene tree, on a timeline, with keyframes. For VFX composition that means:
+
+- **Node positions, rotations, scales** — core animation
+- **Sprite `modulate`, `texture`, `frame`** — color flashes, frame-swaps
+- **Particle `emitting`** — start/stop emission at precise times
+- **AudioStreamPlayer calls** via method tracks
+- **Shader uniform values** via `set_shader_parameter` calls in method tracks
+- **Arbitrary GDScript function calls** via call tracks
+
+The last one is the superpower — you can fire `restart()` on a particle emitter, `play()` on a sound, `queue_free()` on a ghost, or any custom function, at a specific frame in the timeline.
+
+## A layered hit effect as an AnimationPlayer sequence
+
+Remember the [layering example](/guide/composition/layering)? Here it is as an `AnimationPlayer` track:
+
+```
+Animation: "hit_effect_full"
+Length: 0.7s
+
+0.000s  CALL  Particles.restart()
+0.010s  SET   TargetFlash.material.shader_parameter.flash_amount = 1.0
+0.010s  CALL  HitSound.play()
+0.010s  CALL  CameraShake.shake(0.3, 0.4)
+0.050s  CALL  Engine.time_scale = 0.1
+0.100s  CALL  Engine.time_scale = 1.0
+0.150s  SET   TargetFlash.material.shader_parameter.flash_amount = 0.0
+  (linear interpolation 0.010..0.150)
+0.150s  CALL  DamageNumber.spawn(damage_amount)
+0.700s  -- end --
+```
+
+This replaces the GDScript orchestration from the previous page with a **visual timeline you can scrub in the editor**. Drag a keyframe to adjust timing, preview the whole effect without running the game, and the whole sequence is one resource that gets saved with the scene.
+
+## Setting it up
+
+```gdscript title="res://vfx/hit_effect_anim.gd"
+extends Node2D
+
+@onready var _player: AnimationPlayer = $AnimationPlayer
+
+signal finished
+
+func fire() -> void:
+    _player.play("hit_effect_full")
+    await _player.animation_finished
+    finished.emit()
+```
+
+Just call `play()` and wait for `animation_finished`. The AnimationPlayer handles all the precise timing; your code stays clean.
+
+## Why this beats tween chains
+
+Three reasons:
+
+<KeyPoints>
+  <KeyPoint title="Visual scrubbing" accent="cyan">
+    Edit the timeline in the AnimationPlayer editor. Drag keyframes, see them move in real time. Tweens in code give you no preview — you have to run the game to see the result of any change.
+  </KeyPoint>
+  <KeyPoint title="Artist-editable" accent="magenta">
+    An artist without programming knowledge can tune the timing of a hit effect directly in the scene. Tweens in code require edits to GDScript files. The AnimationPlayer keeps VFX tuning in the art pipeline, where it belongs.
+  </KeyPoint>
+</KeyPoints>
+
+Third: **branching and remixing**. You can duplicate an animation, tweak a few keys, and save it as a variant ("hit_effect_crit", "hit_effect_weak"). Tween-based sequences require duplicating code.
+
+## Method tracks — the VFX-specific magic
+
+The feature that makes `AnimationPlayer` a VFX composition tool is **Call Method Tracks** (formerly "Call tracks" in Godot 3). At any keyframe, fire a function:
+
+```
+Track: CALL  GhostSpawner.spawn_at(player.global_position)
+Track: CALL  $ScreenFlash.flash(0.08, Color.WHITE)
+Track: CALL  $Particles.restart()
+Track: CALL  Engine.time_scale = 0.3
+```
+
+The calls are type-checked at editor time (Godot warns if the method doesn't exist on the target). They can pass arguments — including expressions evaluated at playback time.
+
+## Value tracks for shader uniforms
+
+Shader uniforms animate beautifully via value tracks:
+
+```
+Track: $HitFlash.material:shader_parameter/flash_amount
+  Key 0.010s  =  1.0     (Quad-Out curve)
+  Key 0.150s  =  0.0
+```
+
+The AnimationPlayer tween-interpolates between keys with the configurable curve. Result: a shader uniform ramps from 1.0 to 0.0 over 140 ms, entirely authored in the animation editor.
+
+## Organization — dedicated VFX scenes
+
+The scene structure that scales:
+
+```
+HitEffect (Node2D)
+  ├─ AnimationPlayer
+  │  └─ animation: "hit_effect_full"
+  ├─ Particles (GPUParticles2D)
+  ├─ Flash (Sprite2D with ShaderMaterial)
+  ├─ Sound (AudioStreamPlayer)
+  └─ Script (thin wrapper — just exposes fire())
+```
+
+Instance this scene anywhere you need a hit effect. Variants live as separate animations in the same `AnimationPlayer` (`hit_effect_crit`, `hit_effect_block`, etc.), selectable by string name in the calling code.
+
+## AnimationTree for dynamic blending
+
+For more complex orchestration — where the effect's character changes based on game state — `AnimationTree` lets you blend between multiple AnimationPlayer animations with state-machine logic:
+
+- State "normal_hit" blending into "crit_hit" when `is_critical`
+- State "weak_hit" blending into "normal_hit" based on damage magnitude
+- State "block_hit" with its own particle pattern
+
+This is the pattern for **combat games where the hit effect scales with damage** — the animation tree selects between pre-authored timelines and interpolates.
+
+## Gotchas
+
+- **Method tracks fire *after* the frame they're on.** If you put a method call at 0.000s, it fires one frame *into* playback — usually fine, but for frame-perfect effects, put calls at 0.000s and set the animation's `step` to be small enough (default 0.1s might miss 0.05s keys).
+- **Value tracks on deleted nodes silently fail.** If your animation references a node that gets queue_free'd before playback, the animation just skips that track. Guard your scenes so animated nodes outlive their animations.
+- **AnimationPlayer pause modes matter for VFX.** Set the AnimationPlayer's `process_callback` to match your scene — if VFX should play during a game pause (menu intro animations), configure accordingly.
+
+## Mental model
+
+`AnimationPlayer` is the **timeline editor for your VFX choreography**. Tween chains work for simple effects; for anything with more than 3-4 layered events, the visual editor + method tracks are dramatically easier to author, tune, and maintain. If you've ever written a function with five `tween_callback()` calls and counted milliseconds, that was an AnimationPlayer animation trying to exist. Build the next one as an animation instead.

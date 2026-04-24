@@ -1,0 +1,129 @@
+---
+title: "Particle budgets & profiling"
+group: "Performance"
+description: "Numbers that matter, where to find them, and the one-minute profile that saves shipping disasters."
+---
+
+<Lede>
+  Particles are the VFX system most likely to tank your game's frame rate — and the one most games don't profile until the bug report shows up. This page is about **setting concrete budgets, measuring against them, and recognizing the failure modes before they ship**.
+</Lede>
+
+## Budgets in actual numbers
+
+Rough ceilings for **all particle effects on screen simultaneously** on a modern mid-range desktop (RTX 2060-class, 2020+), rendering at 1080p 60fps:
+
+| Scenario | Total on-screen particles | Frame cost budget |
+|---|---|---|
+| 2D game, calm | 200-500 | 0.5 ms |
+| 2D game, active combat | 500-1500 | 1.5 ms |
+| 2D game, climactic boss | 1500-3000 | 3.0 ms |
+| 3D game, ambient | 300-800 | 1.0 ms |
+| 3D game, combat | 800-2000 | 2.5 ms |
+| 3D game, hero moment | 2000-5000 | 5.0 ms |
+
+"Frame cost budget" is a soft ceiling within a 16.6 ms frame. Spikes to 2× the budget for &lt;300 ms are acceptable (one explosion at a time). Sustained spikes are not.
+
+Halve every number for **mobile / Switch**. Double for **high-end desktop** — but remember: your game needs to run on the lowest spec you target, not the highest.
+
+## The fill-rate multiplier
+
+Particle count isn't the only dimension. **Fill rate** — how many pixels each particle covers times how many particles overlap — is usually the actual bottleneck:
+
+```
+effective_cost ≈ particle_count × avg_particle_area × overdraw_factor
+```
+
+A 200-particle effect at 4×4 pixels each (~3,200 px of fill) is **cheaper** than a 50-particle effect at 256×256 (~3.2M px). Fill rate matters more than count once particles get big.
+
+Common multipliers that compound fill rate:
+
+- **Additive blend** — every pixel's color has to be read and summed. ~1.5× the fill cost of normal blend.
+- **Shader complexity** — a dissolve shader doing fbm noise sampling is ~3× the cost of a plain blend.
+- **Particle overlap** — 50 particles overlapping in one spot is ~25× the cost of 50 particles evenly spread. Dense stacks = worst case.
+
+## The one-minute profile
+
+Before optimizing anything, measure. Godot 4's profiler is fast:
+
+1. Run the game (`F5`).
+2. Open the **Debugger** tab in the editor.
+3. Select the **Profiler** sub-tab.
+4. Click **Start**.
+5. Play the scene that feels slow for 5-10 seconds.
+6. Click **Stop**.
+
+The breakdown shows per-frame cost across categories. Look for:
+
+- **Process Frame** — total frame time. Should stay under 16.6 ms for 60fps.
+- **Physics Process** — physics. If high during VFX-heavy moments, particles aren't the issue; physics is.
+- **Canvas** (2D) or **Viewport** (3D) rendering entries — where particle work lives.
+
+For granular breakdowns, add script-level timing:
+
+```gdscript title="res://vfx/profile_probe.gd"
+extends Node
+
+var _frame_times: Array[float] = []
+
+func _process(_delta: float) -> void:
+    _frame_times.append(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
+    if _frame_times.size() > 60:
+        _frame_times.pop_front()
+        var avg: float = 0.0
+        for t in _frame_times: avg += t
+        avg /= _frame_times.size()
+        if avg > 14.0:
+            print("⚠ frame time averaging %.1fms — over budget" % avg)
+```
+
+Drop this in a scene and it'll flag sustained overages. Useful for long-form testing.
+
+## The four failure modes
+
+<KeyPoints>
+  <KeyPoint title="Amount too high" accent="cyan">
+    `amount = 5000` on a single emitter. Cut to 500 — rarely does the eye see more detail beyond this. The scaling issue usually lives in one over-tuned emitter, not in the aggregate.
+  </KeyPoint>
+  <KeyPoint title="Lifetime too long" accent="magenta">
+    `lifetime = 6.0` on an ambient effect. Steady-state count = amount × (lifetime / 1.0). Halving lifetime halves the on-screen population. See [Performance baselines](/guide/foundations/performance-baselines).
+  </KeyPoint>
+</KeyPoints>
+
+Two more:
+
+- **Scale too large with additive blend.** A 512×512 additive particle is a fill-rate disaster. Cut scale, boost brightness via the color ramp to compensate.
+- **Emitter not culled when off-screen.** GPU particles still simulate when not visible — unless you manage their `emitting` flag, they keep running behind a wall. See [Culling & LOD](/guide/performance/culling-lod).
+
+## When to cut vs optimize
+
+A shipping checklist:
+
+**Things to try in order, cheapest first:**
+
+1. **Cut `amount` in half and see if it still reads.** Almost always yes.
+2. **Halve `lifetime`** on ambient effects. Ditto.
+3. **Smaller `scale_max`** combined with brighter colors. Eye reads similarly at half the fill cost.
+4. **Disable trails** on emitters that don't need them. `trail_enabled = false` on all but the hero effect.
+5. **Cut `trail_sections`** to 4 where currently 12+. Curved trails need more; straight don't.
+6. **Switch additive to screen blend** where possible. `BLEND_MODE_SCREEN` is ~20% cheaper than `BLEND_MODE_ADD` on modern hardware.
+7. **Bake particle effects to spritesheet** for truly ubiquitous cheap effects. See [Baking to spritesheets](/guide/performance/baking).
+
+If none of the above gets you under budget, you have too many emitters active simultaneously. The issue is compositional, not per-effect.
+
+## Mobile vs desktop
+
+Every 3rd-tier failure mode doubles on mobile:
+
+- **Shader particles** — avoid custom shaders on particles for mobile. Stick to `ParticleProcessMaterial` + textured quads.
+- **Trails** — mobile GPUs hate the vertex-count spike from trails. Disable on ambient effects.
+- **Bloom interaction** — bloom on 3D mobile is a tax. Consider disabling bloom on a "low-end" settings preset if particles are heavy.
+
+The general pattern: author VFX for your worst-case target, not your best-case.
+
+<Callout variant="warn">
+  **Profile in release mode, not editor.** The editor adds overhead to every frame (scene panel, inspector, gizmos). Run an exported build (`next build` equivalent in Godot: **Project → Export**) and profile *that*. Frame times are often 2× better in release than editor.
+</Callout>
+
+## Mental model
+
+Performance budgeting for VFX is **negotiation between beauty and frame time**. Each effect wants more particles, longer lifetimes, bigger scales. The player's frame rate wants none of that. Your job is to find the minimum config that makes the effect read — not the maximum that fits. Every particle you cut is a frame-time dollar back in the bank for more important work.

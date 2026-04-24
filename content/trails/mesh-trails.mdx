@@ -1,0 +1,159 @@
+---
+title: "Mesh trails"
+group: "Trails & Motion"
+description: "A quad strip extruded along a motion path. The AAA trail option."
+---
+
+import { TrailsDemo } from "@/components/demos/TrailsDemo";
+
+<Lede>
+  A mesh trail is **a ribbon generated from a quad strip extruded along a motion path** — two parallel vertex chains offset perpendicular to velocity, with texture coordinates that let the trail carry patterned, gradient-fading art. It's more work to set up than Line2D and more flexible than particle trails. For signature moves, hero effects, and anything that needs to *read visually* as a major element, mesh trails are the right answer.
+</Lede>
+
+<DemoFrame label="TRAIL COMPARISON">
+  <TrailsDemo />
+</DemoFrame>
+
+Switch modes to feel the three approaches side by side. Move the cursor around to drive the trail; if you don't, it auto-swings in a figure-8 so you can watch the differences without holding the mouse.
+
+## The three approaches, compared
+
+<KeyPoints>
+  <KeyPoint title="Line2D" accent="cyan">
+    Simplest. Polyline with width + gradient. Good for pixel-precise geometric trails — cursor, swung sword, lightning strike paths.
+  </KeyPoint>
+  <KeyPoint title="Particle" accent="magenta">
+    Soft, additive, glowing. Good for magic, energy, fire trails. Comes "for free" with emission-based animation — no custom geometry.
+  </KeyPoint>
+</KeyPoints>
+
+And the third:
+
+- **Mesh strip** — textured ribbon extruded perpendicular to motion. Taperable, texture-mappable, independently shaded. The most work, the best-looking result. What AAA games ship for sword slashes, signature skill effects, hero projectiles.
+
+The demo above renders all three in Canvas2D for side-by-side comparison. In Godot you'd pick one per effect.
+
+## Building a mesh trail in Godot
+
+Godot doesn't ship a "mesh trail node" for 2D. You build one from a `MeshInstance2D` with a dynamically-updated `ArrayMesh`, or use the GPUParticles2D trails feature (simpler, see [Trails in 2D](/guide/gpu-particles-2d/trails)).
+
+For full control, build the mesh manually:
+
+```gdscript title="res://vfx/mesh_trail_2d.gd"
+extends MeshInstance2D
+
+@export var trail_duration: float = 0.25
+@export var max_samples: int = 30
+@export var base_width: float = 14.0
+
+var _samples: Array = []  # Array of {pos: Vector2, age: float}
+var _last_pos: Vector2 = Vector2.ZERO
+
+func _ready() -> void:
+    mesh = ArrayMesh.new()
+    top_level = true
+    _last_pos = global_position
+
+func _process(delta: float) -> void:
+    # Sample current position only if we've moved enough
+    var pos := global_position
+    if pos.distance_to(_last_pos) > 2.0:
+        _samples.append({pos = pos, age = 0.0})
+        _last_pos = pos
+
+    # Age and trim
+    for s in _samples:
+        s.age += delta
+    while _samples.size() > 0 and _samples[0].age > trail_duration:
+        _samples.pop_front()
+    while _samples.size() > max_samples:
+        _samples.pop_front()
+
+    _rebuild_mesh()
+
+func _rebuild_mesh() -> void:
+    if _samples.size() < 2:
+        (mesh as ArrayMesh).clear_surfaces()
+        return
+
+    var verts := PackedVector2Array()
+    var uvs := PackedVector2Array()
+    var colors := PackedColorArray()
+    var indices := PackedInt32Array()
+
+    for i in _samples.size():
+        var sample = _samples[i]
+        var life_t: float = sample.age / trail_duration
+        var alpha: float = 1.0 - life_t
+        var half_width: float = base_width * alpha * 0.5
+
+        # Compute perpendicular direction from neighboring samples
+        var dir: Vector2
+        if i == 0:
+            dir = (_samples[1].pos - sample.pos).normalized()
+        elif i == _samples.size() - 1:
+            dir = (sample.pos - _samples[i - 1].pos).normalized()
+        else:
+            dir = (_samples[i + 1].pos - _samples[i - 1].pos).normalized()
+
+        var perp := Vector2(-dir.y, dir.x)
+
+        verts.append(sample.pos + perp * half_width)   # "top"
+        verts.append(sample.pos - perp * half_width)   # "bottom"
+
+        uvs.append(Vector2(float(i) / _samples.size(), 0.0))
+        uvs.append(Vector2(float(i) / _samples.size(), 1.0))
+
+        var c := Color(1.0, 1.0, 1.0, alpha)
+        colors.append(c)
+        colors.append(c)
+
+        if i > 0:
+            # Two triangles per segment
+            var base := (i - 1) * 2
+            indices.append(base)
+            indices.append(base + 1)
+            indices.append(base + 2)
+            indices.append(base + 1)
+            indices.append(base + 3)
+            indices.append(base + 2)
+
+    var arrays := []
+    arrays.resize(Mesh.ARRAY_MAX)
+    arrays[Mesh.ARRAY_VERTEX] = verts
+    arrays[Mesh.ARRAY_TEX_UV] = uvs
+    arrays[Mesh.ARRAY_COLOR] = colors
+    arrays[Mesh.ARRAY_INDEX] = indices
+
+    var m := mesh as ArrayMesh
+    m.clear_surfaces()
+    m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+```
+
+About 70 lines. Most of the complexity is in the perpendicular calculation; the rest is bookkeeping.
+
+## Why mesh trails are worth the code
+
+Three things they give you that Line2D and particles can't:
+
+1. **Texture UVs along the trail.** The U coordinate runs 0→1 along the trail's length. Apply a texture — stripes, gradient, stippled pattern — and the trail gets a second layer of visual detail beyond shape + color.
+2. **Per-vertex color arrays.** Each vertex can have its own alpha. The GDScript above uses this to fade the trail smoothly; Line2D can only fade via a single gradient.
+3. **Shader-ready.** A `MeshInstance2D` can have a `ShaderMaterial` applied. You can procedurally distort the mesh in the vertex shader (e.g., wave it like a flag) or recolor it per-fragment based on world position. Line2D doesn't expose its geometry to shaders as cleanly.
+
+## Common gotchas
+
+- **Narrow perpendiculars on sharp corners** — if the trail makes a tight 180° turn, the perpendicular direction flips and the mesh folds on itself. Add a check: if the angle between consecutive segments is >150°, skip the sample (or insert a triangulation break).
+- **Self-intersection on slow motion** — if the sprite barely moves, the perpendicular offsets at consecutive samples overlap. The `distance_to > 2.0` guard in the GDScript above prevents this.
+- **Normals in 3D.** If you port this to `MeshInstance3D`, you need vertex normals for proper shading. Usually set to `Vector3.UP` for ground-facing trails or computed from the curve's tangent.
+
+## Variations
+
+**Textured ribbon with a scrolling noise:** apply a noise texture with `texture_repeat = true` and scroll the U coordinate in a shader. Reads as "energy flowing through the ribbon."
+
+**Segmented trails for dashed effects:** instead of a continuous strip, build multiple short strips with gaps. Good for laser-beam scrollers, stylized magic lines, chain lightning.
+
+**Decaying trail (mesh shrinks to zero width over time):** the `alpha` factor in the script above scales width too. Swap it for a Curve resource sample to get non-linear taper (e.g., wide → narrow → wider again for "ribbon with knots").
+
+## Mental model
+
+A mesh trail is **a ribbon you build from samples of a moving point**. Line2D is a simpler version of the same idea; particles are a fuzzier version. When the effect needs to *lead* — when it's the hero visual of the moment — mesh trails earn their extra code. For everything else, one of the cheaper options is probably fine.

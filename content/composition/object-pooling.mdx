@@ -1,0 +1,191 @@
+---
+title: "Object pooling for VFX"
+group: "Composition"
+description: "Instantiating a particle scene per hit works. Pooling pre-allocates them once, and your frame times stop spiking."
+---
+
+<Lede>
+  Every `PackedScene.instantiate()` call allocates memory, sets up the scene tree, runs `_ready()`, and triggers garbage collection later. For a single scene-transition, this is invisible. For **hit effects fired 20× per second during combat**, it's a frame-time spike waiting to happen. Pooling pre-creates the scenes once, hides and shows them as needed, and eliminates the spike.
+</Lede>
+
+## When pooling matters
+
+Three signals you should pool:
+
+<KeyPoints>
+  <KeyPoint title="Firing rate >5/sec sustained" accent="cyan">
+    Hit particles in an action game (dozens per second), bullet impacts, footstep dust, combo counter popups. Any effect that instantiates many times rapidly is a pooling candidate.
+  </KeyPoint>
+  <KeyPoint title="Scene complexity is non-trivial" accent="magenta">
+    The scene has a script, a particle material, a shader — setup happens in `_ready()` and costs real time. A trivial scene (single `Sprite2D`) is cheap to instantiate; a complex one (multiple nested particle systems) is worth pooling.
+  </KeyPoint>
+</KeyPoints>
+
+Third: **you're seeing frame spikes on spawn**. If your profiler shows lumps at the moment of effect instantiation, pool that effect.
+
+If none of these apply, don't pool — pooled code is harder to reason about and adds maintenance burden.
+
+## The minimal pool pattern
+
+```gdscript title="res://vfx/hit_effect_pool.gd"
+class_name HitEffectPool extends Node
+
+const POOL_SIZE := 32
+const EFFECT_SCENE := preload("res://vfx/hit_effect.tscn")
+
+var _pool: Array[HitEffect] = []
+var _cursor: int = 0  # Ring-buffer cursor for overflow
+
+func _ready() -> void:
+    for i in POOL_SIZE:
+        var effect := EFFECT_SCENE.instantiate() as HitEffect
+        effect.visible = false
+        effect.finished.connect(_on_effect_finished.bind(effect))
+        add_child(effect)
+        _pool.append(effect)
+
+func spawn(at: Vector2) -> HitEffect:
+    # Find an idle effect
+    for effect in _pool:
+        if not effect.visible:
+            _activate(effect, at)
+            return effect
+
+    # All busy — use ring-buffer overflow (recycle oldest)
+    var oldest := _pool[_cursor]
+    _cursor = (_cursor + 1) % _pool.size()
+    oldest.cancel()  # Interrupt whatever it's doing
+    _activate(oldest, at)
+    return oldest
+
+func _activate(effect: HitEffect, at: Vector2) -> void:
+    effect.global_position = at
+    effect.visible = true
+    effect.fire()
+
+func _on_effect_finished(effect: HitEffect) -> void:
+    effect.visible = false
+```
+
+Key pieces:
+
+1. **Pre-instantiate on `_ready()`** — 32 copies are created once and kept alive.
+2. **Find idle by scanning for `visible = false`** — the pool's "idle vs busy" bit.
+3. **Overflow via ring buffer** — when all are busy, recycle the oldest. Alternative: cap at 32 and drop the 33rd spawn. Choose based on whether dropping is acceptable for your effect.
+4. **`finished` signal returns the effect to idle** — each scene emits `finished` after its animation completes, and the pool listens to hide it.
+
+## The effect script
+
+Each pooled scene needs to cooperate:
+
+```gdscript title="res://vfx/hit_effect.gd"
+class_name HitEffect extends Node2D
+
+signal finished
+
+@onready var _particles: GPUParticles2D = $Particles
+@onready var _anim: AnimationPlayer = $AnimationPlayer
+
+func fire() -> void:
+    _particles.restart()
+    _anim.play("hit_burst")
+    await _anim.animation_finished
+    finished.emit()
+
+func cancel() -> void:
+    _particles.emitting = false
+    _anim.stop()
+```
+
+The `cancel()` method is essential — when the pool recycles a busy effect (during overflow), it needs to silently stop the previous instance. Without cancel, particles from the previous burst may linger into the new spawn.
+
+## Pooling a particle system directly (not a whole scene)
+
+For simple cases — just a GPUParticles2D with no animation — the pool can hold the particle nodes themselves:
+
+```gdscript title="res://vfx/simple_particle_pool.gd"
+extends Node
+
+const POOL_SIZE := 16
+
+var _pool: Array[GPUParticles2D] = []
+
+func _ready() -> void:
+    for i in POOL_SIZE:
+        var p := GPUParticles2D.new()
+        p.amount = 24
+        p.lifetime = 0.6
+        p.one_shot = true
+        p.emitting = false
+        p.process_material = preload("res://vfx/spark_process.tres")
+        p.texture = preload("res://vfx/dot.png")
+        p.visible = false
+        add_child(p)
+        _pool.append(p)
+
+func burst(at: Vector2) -> void:
+    for p in _pool:
+        if not p.emitting:
+            p.global_position = at
+            p.visible = true
+            p.restart()
+            # Auto-hide after lifetime completes
+            get_tree().create_timer(p.lifetime + 0.1).timeout.connect(
+                func(): if p.emitting: p.visible = false
+            )
+            return
+```
+
+Simpler for single-node effects. Prefer the full scene pool when the effect has multiple parts (particles + sprite flash + sound).
+
+## Pool sizing — how many do you need?
+
+A pool must be **at least as large as the peak concurrent count** of the effect. Rules of thumb:
+
+- **Hit effects during combat:** 16-32. A frenetic combo can fire multiple hits per frame across several enemies.
+- **Pickup poofs:** 8-16. Pickups usually spawn one at a time, but rapid collection of a treasure pile needs headroom.
+- **Footstep dust:** 4-8. Characters produce one footstep at a time, but multiple characters multiply the need.
+- **Muzzle flashes:** equal to max concurrent bullets × firing rate. For a minigun, this can be 30+.
+- **Damage numbers:** 24-48. Big hits produce several numbers at once; DOT effects stack them.
+
+Over-sizing the pool wastes memory but doesn't hurt perf. Under-sizing causes visible drops of new effects (or recycled-in-flight effects if you implemented ring-buffer overflow).
+
+## Alternative — "use it once" with manual reset
+
+A middle ground between "pool everything" and "instantiate everything":
+
+```gdscript title="res://vfx/lazy_pool.gd"
+extends Node
+
+var _free: Array[HitEffect] = []
+
+func spawn(at: Vector2) -> HitEffect:
+    var effect: HitEffect
+    if _free.is_empty():
+        effect = EFFECT_SCENE.instantiate()
+        effect.finished.connect(_return_to_pool.bind(effect))
+        add_child(effect)
+    else:
+        effect = _free.pop_back()
+    effect.global_position = at
+    effect.visible = true
+    effect.fire()
+    return effect
+
+func _return_to_pool(effect: HitEffect) -> void:
+    effect.visible = false
+    _free.append(effect)
+```
+
+Grows the pool on demand — first call instantiates, subsequent calls reuse. Simpler than pre-allocation, but the first few calls still have instantiation cost. Good for cases where peak count is unpredictable.
+
+## Gotchas
+
+- **Scene state leaks between uses.** If your effect scene accumulates internal state (score counter, color shift, custom vars), the next use inherits them. Add an explicit `reset()` method that gets called during recycling.
+- **Connections survive recycling.** If your effect connects to signals during `_ready()`, those connections persist across recycles. Don't connect to external signals inside the effect — connect once from the pool, or use autoloads.
+- **`queue_free()` inside a pooled effect is a bug.** The pool expects the effect to live forever. If the effect frees itself, the pool holds a freed reference. Remove all `queue_free()` calls from pooled scenes.
+- **Scene tree ordering.** Pooled effects sit in the pool's tree position, not at the effect's spawn location. For effect layering (some above characters, some below), use a `z_index` property on the effect and set it per-spawn.
+
+## Mental model
+
+Pooling is **allocating once what you'd otherwise allocate thousands of times**. The pattern is uniformly helpful for frequently-triggered effects in performance-sensitive contexts, but adds indirection and state-management. The decision is economic: *is the cost of pool complexity less than the cost of frame spikes?* For games with heavy combat VFX, yes, always. For narrative games with occasional effects, no — just instantiate.

@@ -1,0 +1,162 @@
+---
+title: "Baking to spritesheets"
+group: "Performance"
+description: "Pre-render a particle effect to a spritesheet animation. Trade flexibility for 100× runtime cost savings."
+---
+
+<Lede>
+  If an effect **is always the same** every time it plays — same emission, same colors, same timing — you can **pre-render it once** to a spritesheet animation. The runtime cost drops from "simulate N particles per frame" to "display an AnimatedSprite frame" — a 10-100× reduction. The trade-off is that the effect is now locked; no per-instance variation. For ubiquitous cheap effects (hit impact, pickup poof, small explosion), this is the correct answer.
+</Lede>
+
+## When to bake
+
+Three signals it's the right call:
+
+<KeyPoints>
+  <KeyPoint title="The effect is spawned frequently" accent="cyan">
+    Hit impacts in a combat game, pickup sparkles in a collectathon, ambient twinkles across a level. 50+ spawns per minute during play.
+  </KeyPoint>
+  <KeyPoint title="The effect has no runtime variation" accent="magenta">
+    The particle system produces identical or near-identical results each time. Color, direction, amount, lifetime don't depend on game state. **This is the critical constraint** — if the effect needs to vary, baking loses.
+  </KeyPoint>
+</KeyPoints>
+
+Third: **the effect is visible in bulk**. A rare one-time effect isn't worth baking (the savings per-instance are negligible). Common effects with cumulative cost absolutely are.
+
+## Three baking approaches
+
+### 1. In-editor manual bake
+
+Run the particle scene in isolation, record screen capture, crop to a frame sequence.
+
+Pros: simple. Works with any effect. No plugins.
+Cons: manual, imprecise timing.
+
+### 2. Godot's `convert_to_spritesheet` (Godot 4.3+)
+
+Right-click a `GPUParticles2D` in the scene. If available, the engine renders the particle simulation over its lifetime, captures frames, and produces a spritesheet texture. Timing-precise, alpha-preserved.
+
+Not all versions of Godot include this feature; check the Scene menu on a particle node.
+
+### 3. External tool — render offscreen in code
+
+If the editor option isn't available, render to a SubViewport, grab frames:
+
+```gdscript title="res://tools/bake_particle.gd"
+extends Node
+
+const FRAMES_PER_SECOND := 60
+const FRAMES_TOTAL := 30  # 0.5s at 60fps
+
+@export var particle_scene: PackedScene
+@export var output_path: String = "res://baked/"
+
+func _ready() -> void:
+    var viewport := SubViewport.new()
+    viewport.size = Vector2i(256, 256)
+    viewport.transparent_bg = true
+    viewport.own_world_3d = false
+    add_child(viewport)
+
+    var particles := particle_scene.instantiate() as GPUParticles2D
+    particles.position = viewport.size * 0.5
+    viewport.add_child(particles)
+    particles.restart()
+
+    var spritesheet := Image.create(
+        viewport.size.x * FRAMES_TOTAL, viewport.size.y,
+        false, Image.FORMAT_RGBA8
+    )
+
+    for i in FRAMES_TOTAL:
+        await RenderingServer.frame_post_draw
+        var frame_tex := viewport.get_texture().get_image()
+        spritesheet.blit_rect(
+            frame_tex,
+            Rect2i(0, 0, viewport.size.x, viewport.size.y),
+            Vector2i(i * viewport.size.x, 0)
+        )
+        await get_tree().process_frame
+        await get_tree().process_frame  # Wait ~1/60s for next frame
+
+    spritesheet.save_png(output_path + "baked_effect.png")
+    print("Saved spritesheet with %d frames" % FRAMES_TOTAL)
+    queue_free()
+```
+
+Produces a horizontal strip of frames. Author once, reuse forever.
+
+## Playing back the baked spritesheet
+
+The runtime cost is an `AnimatedSprite2D` with a `SpriteFrames` resource:
+
+```gdscript title="res://vfx/baked_hit_effect.gd"
+extends AnimatedSprite2D
+
+const LIFETIME := 0.5
+
+func _ready() -> void:
+    sprite_frames = preload("res://baked/hit_effect.tres")
+    animation = "play"  # The single animation in this SpriteFrames
+    play()
+    # Auto-remove when the animation finishes
+    animation_finished.connect(queue_free)
+```
+
+Spawn cost: instantiating an AnimatedSprite, setting a material — ~microseconds. No ParticleProcessMaterial, no ParticleEngine simulation, no GPU state.
+
+## The cost comparison
+
+A pre-baked vs simulated 50-particle effect:
+
+| Approach | Per-instance cost | Spawn rate at which it matters |
+|---|---|---|
+| Simulated particles | ~0.2 ms/frame while active | 20+ per second |
+| Baked spritesheet | ~0.005 ms/frame | 500+ per second |
+
+The cost of simulated particles scales linearly with concurrent emitters. The cost of baked playback is negligible regardless of count — you're just drawing sprites.
+
+## What you lose
+
+Baking locks the effect. You can't:
+
+- **Vary colors** per-instance (all instances use the baked palette)
+- **Vary size** unless you scale the sprite, which is a different-looking operation
+- **Vary timing** (the spritesheet is a fixed-duration animation)
+- **Interact with game state** (the effect can't respond to hit-position, damage-type, etc.)
+- **Use dynamic attractors or collision** from the original particle system
+
+For effects that need any of these, don't bake. But many *don't* need any — a coin sparkle always looks the same regardless of when/where it spawns.
+
+## Authoring workflow
+
+Best practice:
+
+1. **Author in the full particle system** during development. All the tuning, all the experimentation, all the variation work.
+2. **Freeze the design** once the effect reads well at spawn rate.
+3. **Bake** using one of the three approaches above.
+4. **Replace usages** of the `GPUParticles2D` scene with the baked `AnimatedSprite2D` scene.
+5. **Profile** — confirm the savings.
+6. **Document** that the effect is baked and the source GPUParticles scene is the authority if the design needs to change.
+
+If step 6 is skipped, future developers won't know the baked spritesheet is "compiled" from a particle scene — they'll edit pixels by hand.
+
+## Hybrid approach — baked base + live layer
+
+For effects that mostly don't vary but need one parameter to respond, combine:
+
+- **Baked base** (the main particle burst, rendered as a spritesheet)
+- **Live layer** (a small variable-color GPUParticles2D on top for per-instance tint)
+
+This captures most of the savings while preserving one degree of freedom. Good for effects that need a team-color or element-type tint without losing the baked performance.
+
+## Gotchas
+
+- **Transparency must be preserved.** Export with the SubViewport's `transparent_bg = true`, save as PNG with alpha. JPG or opaque-bg PNG loses the soft edges that make particles read well.
+- **Spritesheet memory.** A 256×256 × 30 frames spritesheet is 7.5M × 4 bytes = 30 MB uncompressed. Godot can compress it via import settings; budget accordingly.
+- **Looping effects need seamless loop points.** If you bake an ambient effect (campfire, torch flame), frame N+1 must match frame 0 or the loop will pop. Import `loop = true` and author the particles to reach a steady state before the bake starts.
+- **Camera-relative effects don't bake.** If the effect behaves differently based on camera angle (3D parallax, billboarding), baking captures one angle and won't look right from others. For 3D, bake separate spritesheets per angle or use a different optimization.
+
+## Mental model
+
+Baking is **freezing a simulation into an image**. The trade is **runtime flexibility for runtime cost**. For games with many ambient or repetitive VFX, baking turns a 500-particle-per-emitter system into an animated sprite that costs nothing — at the cost of the effect being locked. Author in the full particle system, bake only after the design has settled, and document the source so the optimization doesn't become technical debt.

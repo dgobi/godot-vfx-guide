@@ -1,0 +1,105 @@
+---
+title: "Bloom tuning"
+group: "Post-Processing"
+description: "The post-processing effect everyone turns up too high. Here's the threshold that keeps it tasteful."
+---
+
+<Lede>
+  Bloom is **a halo around bright pixels** — the visual shorthand for "this is emitting light." It's the single most impactful post-processing effect for VFX: turn it on, and every additive particle, every glowing UI element, every emission texture in your 3D models suddenly *feels* more alive. Turn it up too high and your scene looks like a dream sequence. The fix is three numbers: **threshold**, **intensity**, **strength**.
+</Lede>
+
+## The minimum setup
+
+```gdscript title="res://vfx/bloom_setup.gd"
+var env := Environment.new()
+
+env.glow_enabled = true
+env.glow_intensity = 1.0
+env.glow_strength = 1.2
+env.glow_bloom = 0.1
+env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+env.glow_hdr_threshold = 1.0
+env.glow_hdr_scale = 2.0
+```
+
+Seven properties, three that matter most.
+
+## The three you'll tune
+
+<KeyPoints>
+  <KeyPoint title="glow_hdr_threshold" accent="cyan">
+    **The brightness value above which pixels bloom.** At 1.0 (default), anything above display-white contributes. Raise to 1.5–2.0 for "only *really* bright pixels bloom" — keeps the scene cleaner. Lower to 0.5 for a dreamy wash.
+  </KeyPoint>
+  <KeyPoint title="glow_intensity + glow_strength" accent="magenta">
+    **How aggressive the halo is.** `intensity` is the master multiplier; `strength` is the spread. Together they decide whether bloom is a subtle glow (intensity 0.6, strength 1.0) or a hallucinatory halo (intensity 2.0, strength 1.8).
+  </KeyPoint>
+</KeyPoints>
+
+The other properties — `glow_levels/1..7`, `glow_blend_mode`, `glow_bloom`, `glow_mix` — are fine-tuners. Start with defaults and only touch them if you're trying to fix a specific look.
+
+## What "HDR" means for bloom
+
+Godot's bloom doesn't bloom *all* bright pixels — it blooms pixels whose color value is **above the threshold**, which is usually above display-white (1.0). This requires HDR:
+
+- In **3D**, HDR is the default rendering path. Materials with `EMISSION` enabled and `emission_energy_multiplier > 1.0` produce HDR pixels that exceed 1.0. Bloom catches them.
+- In **2D**, HDR requires explicit opt-in via `Viewport.use_hdr_2d = true` (a project setting). Additionally, materials need to output values above 1.0 — easy with `CanvasItemMaterial.blend_mode = BLEND_MODE_ADD` stacking multiple additive layers.
+
+<Callout variant="warn">
+  **Bloom is invisible without HDR-range colors.** If your scene has `glow_enabled = true` and nothing's glowing, check that emission or additive blend is actually pushing pixels above 1.0. Bloom on a scene where everything is in `0..1` range produces *no visible effect* — it's doing its job, there's just nothing for it to bloom.
+</Callout>
+
+## Picking a threshold
+
+The threshold decides the effect's character:
+
+| Threshold | Feel | When to use |
+|---|---|---|
+| `0.3` | Everything glows softly | Dreamy, ethereal, vaporwave |
+| `0.8` | Bright-ish things glow | Stylized, slightly magical |
+| `1.0` | Only HDR pixels bloom | Modern game default |
+| `1.5` | Only *strongly* HDR bloom | Realistic, restrained |
+| `2.0+` | Only fires, lasers, sun | Very selective, film-style |
+
+Most games ship at `1.0` with `intensity = 0.8` and `strength = 1.2`. It's the sweet spot between "noticeably glowy" and "tasteful."
+
+## Where bloom really pays off
+
+Three visual moments bloom transforms:
+
+1. **Additive particle effects** — embers, sparks, magic twinkles. Without bloom they're flat bright dots; with bloom they're *light sources*.
+2. **Emission-textured 3D models** — weapons with glowing runes, machinery with indicator lights, character eyes. `EMISSION` + bloom is what sells "electric."
+3. **UI highlights** — cyan borders on selected items, gold shimmer on interactables. Set the UI texture's modulate multiplier above 1.0 and bloom paints the highlight for you.
+
+## GDScript for animated bloom
+
+Bloom can be tweened for dramatic moments:
+
+```gdscript title="res://vfx/boss_bloom_ramp.gd"
+extends Node3D
+
+@onready var _world: WorldEnvironment = $WorldEnvironment
+
+func boss_enrage() -> void:
+    var tween := create_tween()
+    var env := _world.environment
+    # Push bloom up briefly — the world feels "hotter"
+    tween.tween_property(env, "glow_intensity", 2.2, 0.3)
+    tween.tween_property(env, "glow_intensity", 1.0, 1.5) \
+        .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+```
+
+This is the visual equivalent of a music build — the scene gets hotter for a beat, then settles. Pairs beautifully with character emission-multiplier tweens during boss encounters.
+
+## Common failure modes
+
+**Too much bloom:** the scene looks blurry, UI becomes hard to read, bright characters become featureless orbs. Cut `intensity` in half.
+
+**No visible bloom:** threshold is too high, or the scene has no HDR pixels. Check that emission multipliers exceed 1.0 and that `glow_hdr_threshold` isn't set above the scene's brightest color.
+
+**Bloom feels "cheap":** the default `glow_blend_mode = GLOW_BLEND_MODE_SOFTLIGHT` gives a flat look. Try `GLOW_BLEND_MODE_SCREEN` for a brighter, more film-like feel, or `GLOW_BLEND_MODE_ADDITIVE` for maximum punchiness.
+
+**Bloom clipping into pure white:** tonemap is set to `TONE_MAPPER_LINEAR`. Switch to `TONE_MAPPER_ACES` — see [WorldEnvironment](/guide/post-processing/world-environment).
+
+## Mental model
+
+Bloom is **the effect that turns *bright pixels* into *light sources*** in the viewer's eye. Every other post-processing page in this guide is cosmetic; bloom is *structural* — it changes how the scene's light reads at a fundamental level. Tune once (threshold 1.0, intensity 0.8–1.2, ACES tonemap), then forget about it. The rest is making sure the scene *has* bright pixels for bloom to find — which is exactly what particles, shaders, and emission materials are for.

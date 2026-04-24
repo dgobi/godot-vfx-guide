@@ -1,0 +1,154 @@
+---
+title: "Speed lines"
+group: "Trails & Motion"
+description: "Radial streaks from the camera edge. Anime-fight-scene convention, one shader or one particle emitter."
+---
+
+<Lede>
+  Speed lines are **streaks that radiate inward from the edges of the screen** toward the center — the "something is moving fast" convention borrowed from comic books and anime. They don't describe a specific motion; they describe a *feeling* of speed. One shader on a full-screen quad, or one `GPUParticles2D` emitter, and you have the effect.
+</Lede>
+
+## The shader approach
+
+A full-screen speed-lines shader is ~20 lines and runs almost free:
+
+```gdscript title="res://vfx/speed_lines.gdshader"
+shader_type canvas_item;
+render_mode blend_mix, unshaded;
+
+uniform float intensity : hint_range(0.0, 1.0) = 0.4;
+uniform float line_density : hint_range(10.0, 200.0) = 80.0;
+uniform float line_speed : hint_range(0.0, 3.0) = 1.4;
+uniform float inner_radius : hint_range(0.0, 0.6) = 0.25;
+uniform vec4 line_color : source_color = vec4(1.0);
+
+float hash(float x) {
+    return fract(sin(x * 12.9898) * 43758.5453);
+}
+
+void fragment() {
+    vec2 centered = UV - vec2(0.5);
+    float angle = atan(centered.y, centered.x);   // -pi..pi
+    float dist = length(centered);
+
+    // Polar sampling — each angle bucket gets a random brightness
+    float angle_bucket = floor(angle * line_density / 6.2831);
+    float noise = hash(angle_bucket + floor(TIME * line_speed * 2.0));
+
+    // Streak visibility: strong near the edge, zero near center
+    float edge_mask = smoothstep(inner_radius, 0.6, dist);
+
+    // Each streak is a thin band along its angle; modulate by speed-based phase
+    float phase = fract(dist - TIME * line_speed);
+    float streak = smoothstep(0.85, 1.0, phase);
+
+    float a = intensity * edge_mask * streak * step(0.5, noise);
+    COLOR = vec4(line_color.rgb, a);
+}
+```
+
+Apply this to a full-screen `ColorRect` on a `CanvasLayer` above the world. Animate `intensity` to toggle the effect on during dashes, bullet-time, attack windups.
+
+## The three uniforms that matter
+
+<KeyPoints>
+  <KeyPoint title="intensity" accent="cyan">
+    The **master gain**. Drive this from GDScript — usually zero during normal play, ramping to 0.4–0.8 during speed moments. Animating it with TRANS_QUART is the difference between "speed lines appeared" and "speed lines burst in."
+  </KeyPoint>
+  <KeyPoint title="inner_radius" accent="magenta">
+    How far from center the streaks start. 0.25 keeps the center clear for gameplay; 0.1 brings them in more aggressively; 0.5+ makes them edge-only (subtle peripheral).
+  </KeyPoint>
+</KeyPoints>
+
+The third: **`line_speed`** — the rate at which the streaks scroll inward. High values read as "very fast"; low values as "dramatic slow-motion." Counterintuitively, slower speed lines often read as *more* dramatic because each streak is visible longer.
+
+## Driving the effect from GDScript
+
+```gdscript title="res://vfx/speed_lines_overlay.gd"
+extends CanvasLayer
+
+@onready var _rect: ColorRect = $SpeedLines
+
+func _ready() -> void:
+    _rect.material.set_shader_parameter("intensity", 0.0)
+
+func burst_speed_lines(duration: float = 0.5, peak: float = 0.7) -> void:
+    var mat := _rect.material as ShaderMaterial
+    var tween := create_tween()
+    tween.tween_method(
+        func (v: float): mat.set_shader_parameter("intensity", v),
+        0.0, peak, 0.08
+    ).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+    tween.tween_method(
+        func (v: float): mat.set_shader_parameter("intensity", v),
+        peak, 0.0, duration
+    ).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+```
+
+Call `burst_speed_lines()` on dash initiation, screen-wide attack wind-up, or any moment that wants to *announce* speed.
+
+## The particle approach (alternative)
+
+If you want more *art-directable* speed lines with per-streak variation, use a `GPUParticles2D` emitting inward from a wide ring:
+
+```gdscript title="res://vfx/speed_lines_particle.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    amount = 40
+    lifetime = 0.35
+    trail_enabled = true
+    trail_lifetime = 0.3
+    trail_sections = 4
+
+    var mat := ParticleProcessMaterial.new()
+    mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+    mat.emission_ring_inner_radius = 320.0  # Outside viewport
+    mat.emission_ring_radius = 360.0
+    mat.emission_ring_axis = Vector3(0, 0, 1)
+    # Direction inward toward emitter origin
+    mat.direction = Vector3(0, 0, 0)
+    mat.spread = 0.0
+    mat.radial_accel_min = -1200.0  # Strong inward pull
+    mat.radial_accel_max = -1600.0
+    mat.scale_min = 0.15
+    mat.scale_max = 0.3
+    process_material = mat
+
+    var tex_mat := CanvasItemMaterial.new()
+    tex_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = tex_mat
+```
+
+Place at screen center with `local_coords = false`. Trails handle the "streak" shape; the radial accel handles the inward motion.
+
+## Shader vs particle — which to use
+
+- **Shader** — cheaper, more uniform, better for constant-on effects (e.g., during a sustained "speed boost" state). One full-screen quad.
+- **Particle** — more expensive, less uniform, better for art-directable moments (each streak is a real particle with its own variance). Use for boss intro shots, specific cinematic beats.
+
+For 95% of cases, the shader is the right answer.
+
+## Variations
+
+**Colored speed lines** — set `line_color` to match the game moment. Cyan for "ice-element speed," red for "rage speed," white for generic. One uniform swap per game moment.
+
+**Directional speed lines** — instead of radial-from-center, streaks flow horizontally across the screen (common in racing games, side-scrollers). Replace the `angle` calculation in the shader with `UV.y`-based bucketing for horizontal streaks.
+
+**Time-scale-linked intensity** — automatically tie `intensity` to `Engine.time_scale`. When the game goes into slow-motion (boss cutscene, parry freeze), speed lines automatically intensify; during normal play, they stay invisible.
+
+```gdscript
+func _process(_delta: float) -> void:
+    var speed_factor := 1.0 - clampf(Engine.time_scale, 0.2, 1.0)
+    _rect.material.set_shader_parameter("intensity", speed_factor * 0.6)
+```
+
+## Gotchas
+
+- **Accessibility** — speed lines trigger motion sensitivity in some players. Always expose a toggle; don't force-enable during gameplay.
+- **Layering** — speed lines should sit *above* the game world but *below* UI. Put the `CanvasLayer` between layers 0 and 100.
+- **Mobile cost** — shader speed lines are fragment-heavy. On a phone, ~1 ms/frame. Budget accordingly or reduce `line_density` for mobile.
+
+## Mental model
+
+Speed lines are **visual punctuation for motion**. They don't describe what's happening; they add an exclamation point to *that something is happening fast*. Used judiciously — during dashes, attack wind-ups, cinematic reveals — they transform ordinary action into anime-intense action. Used constantly, they become wallpaper. Rare is the correct frequency.

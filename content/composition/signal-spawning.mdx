@@ -1,0 +1,220 @@
+---
+title: "Signal-driven spawning"
+group: "Composition"
+description: "Decouple 'what happened' from 'what effect plays.' The enemy doesn't know about its own hit particles — the hit system does."
+---
+
+<Lede>
+  Amateur VFX code looks like this: `enemy.gd` has a `take_damage()` function that directly instantiates a particle scene, plays a sound, triggers a flash. Every enemy has a copy of that code. Every design change requires finding and editing every copy. The professional pattern is **signal-driven spawning** — the enemy emits `damaged(amount, position)` and something else listens. This page is about that separation.
+</Lede>
+
+## The core idea
+
+```gdscript title="res://entities/enemy.gd"
+extends CharacterBody2D
+
+signal damaged(amount: int, hit_position: Vector2)
+signal died
+
+func take_damage(amount: int, from: Vector2) -> void:
+    hp -= amount
+    damaged.emit(amount, from)
+    if hp <= 0:
+        died.emit()
+        queue_free()
+```
+
+The enemy **emits a signal**. It doesn't know there are particle effects in the world. It doesn't care. It just says "I was damaged at this position, by this amount."
+
+Elsewhere — typically a `VFXDirector` autoload or a `CombatEffectsManager` node — something listens:
+
+```gdscript title="res://autoload/vfx_director.gd"
+extends Node
+
+func _ready() -> void:
+    # Connect every enemy's signals as they spawn
+    get_tree().node_added.connect(_on_node_added)
+
+func _on_node_added(node: Node) -> void:
+    if node is Enemy:
+        node.damaged.connect(_spawn_hit_effect.bind(node))
+        node.died.connect(_spawn_death_effect.bind(node))
+
+func _spawn_hit_effect(amount: int, hit_position: Vector2, enemy: Enemy) -> void:
+    var effect := HitEffectScene.instantiate()
+    effect.global_position = hit_position
+    get_tree().current_scene.add_child(effect)
+    effect.fire()
+
+func _spawn_death_effect(enemy: Enemy) -> void:
+    var death := DeathEffectScene.instantiate()
+    death.global_position = enemy.global_position
+    get_tree().current_scene.add_child(death)
+    death.fire()
+```
+
+Now:
+- Enemies have no VFX code.
+- VFX changes happen in one file (`VFXDirector`).
+- Swapping hit-effect styles is a one-line change.
+- Adding a new effect (screen shake on death, glow on low HP) is adding a new listener.
+
+## Why this matters
+
+Three concrete wins:
+
+<KeyPoints>
+  <KeyPoint title="Testability" accent="cyan">
+    Enemies can be tested without VFX. Unit tests for combat logic don't accidentally instantiate particle systems. VFX can be mocked or disabled globally for automated testing.
+  </KeyPoint>
+  <KeyPoint title="Swappability" accent="magenta">
+    Change all hit effects in the game by editing one file. Add a new global listener (e.g., a rumble controller for haptics) without touching any enemy code. The signal is the contract; listeners are interchangeable.
+  </KeyPoint>
+</KeyPoints>
+
+Third: **composability**. Multiple listeners can respond to the same signal independently. The VFXDirector spawns particles; the AudioDirector plays sounds; the HUDDirector spawns damage numbers; the CameraDirector triggers shakes. Four systems, one signal.
+
+## The standard signal vocabulary
+
+A surprisingly small set of signals covers most 2D game VFX:
+
+```gdscript title="res://entities/entity_signals.gd"
+# Combat
+signal damaged(amount: int, hit_position: Vector2, damage_type: String)
+signal died(by_damage_type: String)
+signal blocked(at_position: Vector2)
+signal dodged(at_position: Vector2)
+signal critical_hit(amount: int, hit_position: Vector2)
+
+# Movement
+signal started_running
+signal stopped_running
+signal dashed(direction: Vector2)
+signal landed(fall_velocity: float)
+signal jumped
+
+# Pickups & interactions
+signal picked_up(item: ItemResource)
+signal interacted(target: Node)
+
+# State changes
+signal buffed(buff_name: String)
+signal debuffed(debuff_name: String)
+```
+
+Every entity emits subsets of these. The directors listen and spawn effects accordingly. A new enemy type doesn't introduce new signals — it uses the existing vocabulary, and the existing VFX infrastructure handles it automatically.
+
+## The VFXDirector pattern
+
+```gdscript title="res://autoload/vfx_director.gd"
+extends Node
+
+## Configuration — swappable per-zone or per-game-mode
+@export var hit_effect: PackedScene = preload("res://vfx/hit_effect_default.tscn")
+@export var crit_effect: PackedScene = preload("res://vfx/hit_effect_crit.tscn")
+@export var death_effect: PackedScene = preload("res://vfx/death_effect_default.tscn")
+
+## Per-damage-type overrides
+const TYPE_EFFECTS := {
+    "fire": preload("res://vfx/hit_effect_fire.tscn"),
+    "ice": preload("res://vfx/hit_effect_ice.tscn"),
+    "lightning": preload("res://vfx/hit_effect_lightning.tscn"),
+}
+
+func spawn_hit(at: Vector2, damage_type: String = "") -> void:
+    var scene: PackedScene = TYPE_EFFECTS.get(damage_type, hit_effect)
+    var effect := scene.instantiate() as Node2D
+    effect.global_position = at
+    get_tree().current_scene.add_child(effect)
+
+func spawn_crit(at: Vector2) -> void:
+    var effect := crit_effect.instantiate() as Node2D
+    effect.global_position = at
+    get_tree().current_scene.add_child(effect)
+
+func spawn_death(at: Vector2, damage_type: String = "") -> void:
+    # ...
+```
+
+Autoload this as `VFXDirector`. Now any entity can call `VFXDirector.spawn_hit(global_position, "fire")` or connect a signal to one of its methods.
+
+## Connection patterns
+
+Three ways to wire up the connections:
+
+### 1. Connect in the spawner (most common)
+
+When the game spawns an entity, connect its signals. This keeps VFX wiring out of the entity itself:
+
+```gdscript title="res://enemies/enemy_spawner.gd"
+func spawn_enemy(at: Vector2) -> Enemy:
+    var enemy := EnemyScene.instantiate() as Enemy
+    enemy.global_position = at
+    enemy.damaged.connect(_on_enemy_damaged.bind(enemy))
+    enemy.died.connect(_on_enemy_died.bind(enemy))
+    add_child(enemy)
+    return enemy
+```
+
+### 2. Global connection (via `node_added`)
+
+The VFXDirector connects to every matching node as it's added:
+
+```gdscript title="res://autoload/vfx_director.gd"
+func _ready() -> void:
+    get_tree().node_added.connect(_on_node_added)
+
+func _on_node_added(node: Node) -> void:
+    if node.has_signal("damaged"):
+        node.damaged.connect(spawn_hit)
+    if node.has_signal("died"):
+        node.died.connect(spawn_death)
+```
+
+Flexible but can be expensive if you have thousands of nodes. Use signal group bindings instead for large worlds.
+
+### 3. Direct calls (no signal — simplest)
+
+For small games, skip signals and call the director directly:
+
+```gdscript title="res://entities/enemy_direct.gd"
+func take_damage(amount: int, from: Vector2) -> void:
+    hp -= amount
+    VFXDirector.spawn_hit(from, damage_type)
+    if hp <= 0:
+        VFXDirector.spawn_death(global_position, damage_type)
+        queue_free()
+```
+
+Simpler to read but tighter coupling. Fine for jam games and tight-scope projects; graduate to signals when you have more than ~3 entity types.
+
+## Decoupling audio
+
+The same signals that drive VFX should drive audio — usually via a separate `AudioDirector`:
+
+```gdscript title="res://autoload/audio_director.gd"
+extends Node
+
+@export var hit_sounds: Array[AudioStream] = []
+@export var crit_sounds: Array[AudioStream] = []
+
+func play_hit(at: Vector2) -> void:
+    var player := AudioStreamPlayer2D.new()
+    player.stream = hit_sounds.pick_random()
+    player.global_position = at
+    get_tree().current_scene.add_child(player)
+    player.play()
+    player.finished.connect(player.queue_free)
+```
+
+The enemy emits `damaged`. VFXDirector spawns particles. AudioDirector plays a sound. Two listeners, one signal, no coupling between them.
+
+## Gotchas
+
+- **Forgetting to disconnect signals.** When an entity is freed, its signal connections are cleaned up automatically. But if a listener node outlives an entity and stores a reference in a callback, that reference is now stale. Use `Callable.is_valid()` checks or `Callable.bind(weakref(...))` for long-lived listeners.
+- **Emitting in `_ready()` before listeners exist.** If an entity emits `spawned` in its `_ready()` function but the listener hasn't been created yet, the signal is lost. Defer emissions with `call_deferred("emit_signal", "spawned")` if the spawn order is uncertain.
+- **Bind with `connect(..., CONNECT_ONE_SHOT)` for death signals** if the listener would get confused by multiple emissions. Death should fire exactly once.
+
+## Mental model
+
+Signal-driven spawning is **event-sourcing for VFX**. Entities declare what happened as events; VFX systems observe those events and respond. The decoupling pays off as your game grows — adding a new entity type doesn't require writing new VFX code; adding a new VFX style doesn't require touching any entity code. Games with more than ~10 entity types that skip this pattern end up with an O(N×M) tangle where each entity knows about each effect. Signals turn that into O(N+M).

@@ -1,0 +1,136 @@
+---
+title: "Chromatic aberration"
+group: "Post-Processing"
+description: "RGB channels sampled at slightly different positions. The screen-wide effect that says 'something went wrong.'"
+---
+
+<Lede>
+  Chromatic aberration is **the RGB channels of the screen sampled at slightly offset positions**, producing a subtle color fringe at edges. In real cameras it's a lens defect; in games it's the shorthand for **camera shock, hallucination, dimensional rift, damage response**. Used sparingly, it's dramatic. Used constantly, it's nauseating.
+</Lede>
+
+## The shader (full-screen overlay)
+
+Unlike bloom, chromatic aberration isn't a built-in `Environment` property — you apply it via a full-screen `ColorRect` with a shader, placed on a `CanvasLayer` above the world:
+
+```gdscript title="res://vfx/chromatic_aberration.gdshader"
+shader_type canvas_item;
+render_mode blend_mix, unshaded;
+
+uniform float strength : hint_range(0.0, 0.05) = 0.005;
+uniform float falloff_from_center : hint_range(0.0, 3.0) = 1.0;
+
+void fragment() {
+    vec2 centered = UV - vec2(0.5);
+    // Radial falloff — stronger at edges, subtle at center
+    float radial = length(centered) * falloff_from_center;
+    vec2 direction = normalize(centered) * strength * radial;
+
+    // Sample RGB channels at offsets along the radial axis
+    float r = texture(SCREEN_TEXTURE, UV + direction).r;
+    float g = texture(SCREEN_TEXTURE, UV).g;
+    float b = texture(SCREEN_TEXTURE, UV - direction).b;
+
+    COLOR = vec4(r, g, b, 1.0);
+}
+```
+
+Three things worth noting:
+
+1. **`SCREEN_TEXTURE`** — reads the framebuffer. Same perf caveat as [heat haze](/guide/shaders/heat-haze).
+2. **Radial falloff** — the effect is stronger at the screen's edges and zero in the center. This is authentic to real lens behavior and looks less disorienting than a uniform shift.
+3. **Only R and B are shifted** — green stays at the true UV. This keeps the image center-of-mass correct and makes the effect readable.
+
+## Setting it up
+
+```gdscript title="res://scene/camera_aberration.gd"
+extends CanvasLayer
+
+@onready var _rect: ColorRect = $FullScreenRect
+
+func _ready() -> void:
+    layer = 10  # Above world, below UI
+    # Rect covers the viewport
+    _rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+    _rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+    # Shader material
+    var mat := ShaderMaterial.new()
+    mat.shader = preload("res://vfx/chromatic_aberration.gdshader")
+    _rect.material = mat
+
+    set_strength(0.0)  # Off by default
+
+func set_strength(s: float) -> void:
+    _rect.material.set_shader_parameter("strength", s)
+```
+
+## Three usage patterns
+
+<KeyPoints>
+  <KeyPoint title="Hit response (single flash)" accent="cyan">
+    Spike strength to ~0.015 for 80 ms, then decay to 0 over 400 ms. Reads as "camera was jarred." Pair with screen shake for full AAA-style hit feedback.
+  </KeyPoint>
+  <KeyPoint title="Low-health sustained" accent="magenta">
+    Hold strength at ~0.005 constantly while player HP is below 20%. Subtle but continuous — reads as "something's wrong, things are unstable." Pair with [damage vignette](/guide/shaders/damage-vignette).
+  </KeyPoint>
+</KeyPoints>
+
+Third: **boss zone entry / dimensional transition** — ramp strength from 0 to 0.025 over a second on entry, hold briefly, decay to 0 as the scene settles. Sells "reality is different here."
+
+## Hit response recipe
+
+```gdscript title="res://vfx/aberration_on_hit.gd"
+extends CanvasLayer
+
+@onready var _mat: ShaderMaterial = $FullScreenRect.material
+
+func flash_aberration(peak: float = 0.015) -> void:
+    var tween := create_tween()
+    tween.tween_method(_set_strength, 0.0, peak, 0.08) \
+        .set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+    tween.tween_method(_set_strength, peak, 0.0, 0.4) \
+        .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+func _set_strength(v: float) -> void:
+    _mat.set_shader_parameter("strength", v)
+```
+
+## Variations
+
+**Directional aberration** (horizontal only): replace `normalize(centered)` with `vec2(1.0, 0.0)` to shift R/B horizontally regardless of screen position. Reads as "camera side-impact." More stylized than physical.
+
+**Animated glitch pulses:** scroll the `strength` parameter with noise in GDScript during special states:
+
+```gdscript
+func _process(delta: float) -> void:
+    if _in_glitch_mode:
+        var noise := 0.004 + 0.008 * sin(TIME * 18.0 + TIME * sin(TIME * 4.0))
+        _set_strength(noise)
+```
+
+Produces unstable, flickering aberration — great for hacking/glitch scenes.
+
+**Combine with barrel distortion** for a "fisheye camera" look:
+
+```glsl
+// In the same shader, distort UV before sampling
+vec2 distorted = UV + (UV - 0.5) * length(UV - 0.5) * 0.3;
+float r = texture(SCREEN_TEXTURE, distorted + direction).r;
+// ...
+```
+
+Full lens-simulation at almost no extra cost. Use for security camera perspectives, VR sickness simulations, or cinematic lens artifacts.
+
+## Gotchas
+
+- **Over time, aberration reads as "your monitor is broken."** Keep sustained effects under `strength = 0.003`. Anything higher should be temporary.
+- **Performance matches heat haze.** `SCREEN_TEXTURE` forces a framebuffer copy. One full-screen aberration is fine; stacking two screen-reading shaders (aberration + heat haze + bloom-on-copy) starts biting.
+- **Anti-aliasing interacts weirdly.** TAA smoothes the aberration's fringing in ways that can look wrong. Turn TAA off in scenes that rely on crisp aberration, or accept the slight blur.
+
+<Callout variant="warn">
+  **Accessibility warning.** Chromatic aberration at high strengths or prolonged duration can trigger motion sickness and is difficult for players with visual impairments. Tie the effect to a graphics option so players can disable it, and never hold high-strength aberration for more than a second or two.
+</Callout>
+
+## Mental model
+
+Chromatic aberration is **a lens defect, not a light effect**. Unlike bloom (which makes bright things *emit*), aberration makes the *camera itself* feel unreliable. Reach for it at moments where you want the player to question reality — impact, damage, unstable zones, hallucinations. Never on by default. Always with an accessibility toggle.
