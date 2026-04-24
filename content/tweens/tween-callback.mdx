@@ -1,0 +1,121 @@
+---
+title: "tween_callback"
+group: "Tweens"
+description: "A function call scheduled at a precise point in the tween timeline. The key to syncing sound, state changes, and sub-effects to motion."
+---
+
+<Lede>
+  `tween_callback` schedules a function to fire at a specific moment in the timeline. It's how you trigger **the side effects that happen alongside the motion** — a hit sound at impact, a particle burst at the peak of a jump, a state flip when a UI element finishes animating in. Chained between tween operations, it turns a visual sequence into a **synchronized one**.
+</Lede>
+
+## The minimal example
+
+```gdscript title="res://vfx/attack_swing.gd"
+extends Node2D
+
+@onready var _hit_sfx: AudioStreamPlayer = $HitSFX
+@onready var _spark_emitter: GPUParticles2D = $Sparks
+
+func swing() -> void:
+    var tween := create_tween()
+    tween.tween_property(self, "rotation", -0.6, 0.1).set_ease(Tween.EASE_IN)
+    tween.tween_callback(_play_impact)
+    tween.tween_property(self, "rotation", 0.8, 0.15).set_ease(Tween.EASE_OUT)
+    tween.tween_property(self, "rotation", 0.0, 0.2)
+
+func _play_impact() -> void:
+    _hit_sfx.play()
+    _spark_emitter.restart()
+```
+
+Four operations in sequence: wind up, fire the impact callback, follow through, return. The callback lands **exactly between** the wind-up and follow-through — so the sound and sparks fire on the same frame as the visual peak.
+
+## No arguments, no return value
+
+The callable passed to `tween_callback` takes zero arguments and is called once for its side effects. If you need to pass parameters, bind them:
+
+```gdscript title="res://vfx/callback_with_bind.gd"
+func animate_heal() -> void:
+    var tween := create_tween()
+    tween.tween_property(self, "modulate", Color.WHITE, 0.1)
+    tween.tween_callback(_spawn_number.bind("+50", Color.GREEN))
+    tween.tween_property(self, "position:y", position.y - 40.0, 0.6)
+
+func _spawn_number(text: String, color: Color) -> void:
+    var label := floating_number_scene.instantiate() as Label
+    label.text = text
+    label.modulate = color
+    add_child(label)
+```
+
+`.bind(arg1, arg2)` curries arguments into the callable — the tween still calls it with zero arguments, but your function receives the bound values.
+
+## Fire-and-continue, not fire-and-wait
+
+<Callout variant="warn">
+  **Callbacks are instantaneous.** They don't pause the tween while they run. If a callback kicks off its own tween or triggers a long-running effect, the parent tween doesn't wait for it — the next chained operation still starts on the next frame. Use `tween_interval()` after the callback if you need breathing room.
+</Callout>
+
+This is almost always what you want. A callback that plays a sound doesn't need to pause the visual sequence — the sound plays while the motion continues. But if the callback does something like `await get_tree().create_timer(0.5).timeout`, nothing in the tween is listening for that — the tween moves on immediately.
+
+## Parallel callbacks
+
+You can fire a callback in parallel with an ongoing animation, which is the standard way to time a particle burst to a motion peak:
+
+```gdscript title="res://vfx/jump_peak.gd"
+func jump_animation() -> void:
+    var tween := create_tween()
+    # 0.4s up
+    tween.tween_property(self, "position:y", position.y - 120.0, 0.4) \
+        .set_ease(Tween.EASE_OUT)
+    # Fire dust at the peak — the duration here is 0, so it lands at the same
+    # moment the previous tween completes
+    tween.tween_callback(_emit_dust)
+    # 0.4s down
+    tween.tween_property(self, "position:y", position.y, 0.4) \
+        .set_ease(Tween.EASE_IN)
+```
+
+If you want the callback to fire *during* a motion rather than between motions, use `tween_parallel()` and `set_delay()`:
+
+```gdscript title="res://vfx/callback_mid_motion.gd"
+func attack_with_mid_frame_hit() -> void:
+    var tween := create_tween()
+    # Swing takes 0.3s
+    tween.tween_property(self, "rotation", 1.2, 0.3)
+    # Fire the hit callback 0.18s into the swing (just past 60% through)
+    tween.tween_parallel().tween_callback(_play_impact).set_delay(0.18)
+```
+
+## Common recipes
+
+- **Sound sync** — `AudioStreamPlayer.play()` at the precise frame a motion peaks
+- **Particle sync** — `GPUParticles2D.restart()` at impact
+- **State transitions** — flip a `Control.mouse_filter` or set `process_mode` once an intro animation finishes
+- **Signal emission** — emit a custom signal when an effect reaches a logical milestone (`hit_landed`, `menu_fully_shown`)
+- **Sub-effect spawn** — `add_child()` a one-shot effect at the right moment in a longer sequence
+
+## Using it as "done" signal
+
+Technically `Tween` has a `finished` signal, so you can `await tween.finished` instead of chaining a callback at the end. Both work. The callback form wins when you need the trigger at a *specific point* in the chain, not at the end; the signal form wins when you want to continue with arbitrary async code after the whole sequence.
+
+```gdscript title="res://vfx/callback_vs_signal.gd"
+# Option A — callback inside the chain
+func style_A() -> void:
+    var tween := create_tween()
+    tween.tween_property(self, "modulate:a", 0.0, 0.3)
+    tween.tween_callback(queue_free)  # Runs at the end
+
+# Option B — await the finished signal
+func style_B() -> void:
+    var tween := create_tween()
+    tween.tween_property(self, "modulate:a", 0.0, 0.3)
+    await tween.finished
+    queue_free()
+```
+
+Style B is more readable for single-operation tweens. Style A is more readable for long chains where you don't want to split the logic across an await boundary.
+
+## Mental model
+
+A tween is a **playlist**. `tween_property` and `tween_method` are *songs* — they take time. `tween_interval` is *silence* — it takes time but nothing plays. `tween_callback` is a *DJ cue* — it fires a side effect at a moment and then the next track starts immediately. Think of it as the timeline's "do this now" marker, and most of what you'd use it for becomes obvious.

@@ -1,0 +1,121 @@
+---
+title: "tween_method"
+group: "Tweens"
+description: "When the thing you want to animate isn't a property — a score counter, a shader uniform, a derived value — tween_method drives a callback instead."
+---
+
+import { TweenMethodDemo } from "@/components/demos/TweenMethodDemo";
+
+<Lede>
+  `tween_property` animates *properties*. `tween_method` animates **anything** — because instead of writing to a property every frame, it **calls a function** with the current interpolated value. Score counters, shader uniforms, derived UI state, audio volume curves: if you can write a setter, `tween_method` can drive it.
+</Lede>
+
+<DemoFrame label="ANIMATED COUNTER">
+  <TweenMethodDemo />
+</DemoFrame>
+
+The big number above isn't stored anywhere — it's recomputed every frame by a callback that receives the tween's current interpolated value. Change the start, end, duration, or easing and watch the same callback handle everything.
+
+## The signature
+
+```gdscript title="res://ui/score_counter.gd"
+extends Label
+
+func _ready() -> void:
+    text = "0"
+
+func _bump_score(from_value: float, to_value: float) -> void:
+    var tween := create_tween()
+    tween.tween_method(set_score, from_value, to_value, 1.2) \
+        .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+# The callback receives the interpolated value each frame.
+func set_score(value: float) -> void:
+    text = str(int(round(value)))
+```
+
+Three arguments that matter:
+
+1. **The callable** (`set_score` above) — the function tween_method will call every frame with the interpolated value.
+2. **The start value** — the value passed to the callable at t=0.
+3. **The end value** — the value passed at t=1.
+4. **The duration** — in seconds.
+
+The callable signature is typed loosely — it can take a `float`, `int`, `Vector2`, `Color`, anything the tween system knows how to interpolate. Godot handles the type matching automatically.
+
+<Callout variant="info">
+  **Use `Callable` syntax for methods on other objects.** If the function you want to call lives on a different node, pass it as `Callable(other_node, "method_name")`. Plain method references only work for methods on `self`.
+</Callout>
+
+## When to reach for this
+
+Four common cases, in rough order of frequency:
+
+<KeyPoints>
+  <KeyPoint title="Derived values" accent="cyan">
+    Score counters, progress bars with formatted text, anything the player sees as a number but you store as a different type internally.
+  </KeyPoint>
+  <KeyPoint title="Shader uniforms" accent="magenta">
+    Shaders expose uniforms via `set_shader_parameter()`, not as GDScript properties. `tween_method` is the clean way to animate them.
+  </KeyPoint>
+</KeyPoints>
+
+- **Composite state.** Animating `volume_db` and `pitch_scale` simultaneously on an `AudioStreamPlayer` — combine them into a single callback that sets both from a 0..1 input.
+- **Easing something you don't own.** Animating a value you'll pass to a third-party plugin or engine API that doesn't expose it as a property.
+
+## Shader uniform example
+
+This is the pattern you'll use over and over for shader-driven VFX:
+
+```gdscript title="res://vfx/hit_flash.gd"
+extends Sprite2D
+
+@onready var _material: ShaderMaterial = material as ShaderMaterial
+
+func flash_white(duration: float = 0.15) -> void:
+    var tween := create_tween()
+    # Ramp the flash uniform from 1.0 (fully white) down to 0.0 (none)
+    tween.tween_method(set_flash, 1.0, 0.0, duration) \
+        .set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+
+func set_flash(value: float) -> void:
+    _material.set_shader_parameter("flash_amount", value)
+```
+
+Without `tween_method`, you'd need to wrap the shader parameter in a GDScript property, use a getter/setter pair, and tween *that*. The callback form skips all of it.
+
+## Score counter with formatting
+
+The demo above is a variant of this pattern. The key trick: round when you display, not when you interpolate, so the tween stays smooth:
+
+```gdscript title="res://ui/score_spring.gd"
+extends Label
+
+var _score: int = 0
+
+func add_points(amount: int) -> void:
+    var new_score := _score + amount
+    var tween := create_tween()
+    tween.tween_method(_render_score, float(_score), float(new_score), 0.6) \
+        .set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+    _score = new_score
+
+func _render_score(value: float) -> void:
+    text = str(int(round(value)))
+```
+
+ELASTIC on a number counter gives a satisfying spring-past-then-settle effect — the value overshoots the target briefly before landing. Tiny detail, huge tactile payoff.
+
+<Callout variant="tip">
+  **Counters are a juice freebie.** Three lines of tween_method turn a static "+50 XP" into a number that spools up and settles. Reader time-to-try-this-in-their-game is measured in seconds after they see one animated counter.
+</Callout>
+
+## Gotchas
+
+- **Zero-length tweens don't call the callback.** If start == end, the tween short-circuits. Not usually a problem — callers should pre-set the state they want to interpolate from.
+- **Callbacks run synchronously on the main thread.** Don't do heavy work inside them. A callback that takes 2 ms to run will stutter the whole frame.
+- **Type matching is lax.** Passing `0` and `1.0` sometimes interpolates as int (0, 0, 0, 1) rather than float. When in doubt, pass explicit floats.
+
+## Mental model
+
+`tween_property` treats an **identifier** (a property path) as the animation target. `tween_method` treats a **function** as the animation target. The function is infinitely more flexible because you write it — you can rebuild the displayed value, reformat it, route it to a shader, compose it with game logic. If you find yourself adding a getter/setter to a node just so you can tween its effect, you probably want `tween_method` directly.

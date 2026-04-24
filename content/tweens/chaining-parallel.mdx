@@ -1,0 +1,112 @@
+---
+title: "Chaining & parallel"
+group: "Tweens"
+description: "Default is sequential. Parallel is an override. Intervals fill the gaps. That's the whole vocabulary."
+---
+
+import { TweenChainingDemo } from "@/components/demos/TweenChainingDemo";
+
+<Lede>
+  Every tween is a **timeline**. Chained calls queue up one after the other by default, `tween_parallel()` makes the *next* operation start at the same time as the previous one, and `tween_interval()` inserts a wait. With those three primitives you can express almost any UI choreography you'll ever need.
+</Lede>
+
+<DemoFrame label="TIMELINE COMPOSITION">
+  <TweenChainingDemo />
+</DemoFrame>
+
+Switch between presets to watch the timeline recompute. Track 1 is the default lane; Track 2 is where operations land after `tween_parallel()`.
+
+## The four composition methods
+
+<KeyPoints>
+  <KeyPoint title="tween_property" accent="cyan">
+    The workhorse. Animates a property from its current value to a target over a duration. Chained calls execute **sequentially** — the next one starts when the previous one ends.
+  </KeyPoint>
+  <KeyPoint title="tween_parallel" accent="magenta">
+    A **one-shot modifier** on the next chained operation. Calling it tells the tween "the thing I'm about to add starts alongside the previous operation, not after it." Chain it once per parallel branch.
+  </KeyPoint>
+</KeyPoints>
+
+Two more fill out the set:
+
+- `tween_interval(duration)` — an explicit "wait N seconds" block. Useful for breathing room between beats.
+- `tween_callback(callable)` — fire an arbitrary function at a point in the timeline. Used for sound, state changes, sub-effects.
+
+## Sequential — the default
+
+```gdscript title="res://vfx/chain_sequential.gd"
+# Move, then scale, then drop. Each starts when the previous finishes.
+func bounce_into_view() -> void:
+    var tween := create_tween()
+    tween.tween_property(self, "position:x", 180.0, 0.5)
+    tween.tween_property(self, "scale", Vector2.ONE * 1.4, 0.4)
+    tween.tween_property(self, "position:y", 40.0, 0.5)
+    tween.tween_callback(finished_pop)
+
+func finished_pop() -> void:
+    modulate = Color.CYAN
+```
+
+Total duration: 0.5 + 0.4 + 0.5 = 1.4 seconds. The callback fires after the third move completes.
+
+## Parallel — start at the same time as the previous
+
+The key mental shift: `set_parallel(true)` is **persistent** (every subsequent call is parallel until you call `set_parallel(false)`). `tween_parallel()` is **one-shot** (only the next call is parallel, everything after returns to sequential). Use whichever fits your case.
+
+```gdscript title="res://vfx/chain_parallel.gd"
+# x, scale, and hue all animate together in a single 0.8s burst.
+func flash_and_slide() -> void:
+    var tween := create_tween()
+    tween.tween_property(self, "position:x", 180.0, 0.8)
+    tween.tween_parallel().tween_property(self, "scale", Vector2.ONE * 1.4, 0.8)
+    tween.tween_parallel().tween_property(self, "modulate", Color.MAGENTA, 0.8)
+    tween.tween_callback(snap_back)
+```
+
+Tween duration is the **max** of the parallel operations, not the sum. All three finish at 0.8 s, the callback fires at 0.8 s.
+
+<Callout variant="warn">
+  **Parallel with mismatched durations does what you'd expect.** If you start a 0.8 s move and a 0.3 s scale in parallel, the scale completes while the move continues. The tween as a whole doesn't advance to the next chained operation until the longer one finishes. That's usually what you want — but if you need staggered parallelism, combine with `set_delay()` on individual properties.
+</Callout>
+
+## Mixing the three
+
+Real sequences weave sequential, parallel, and intervals together. The Mixed preset in the demo above does exactly this:
+
+```gdscript title="res://vfx/chain_mixed.gd"
+func pickup_animation() -> void:
+    var tween := create_tween()
+    # 1. Slide in from the left
+    tween.tween_property(self, "position:x", 180.0, 0.5)
+    # 2. Simultaneous pop during the slide's mid-point
+    tween.tween_parallel().tween_property(self, "scale", Vector2.ONE * 1.5, 0.25) \
+        .set_delay(0.15)
+    # 3. Pause to let the player read it
+    tween.tween_interval(0.3)
+    # 4. Fire the collect callback
+    tween.tween_callback(on_collect)
+    # 5. Fall away and shrink, in parallel
+    tween.tween_property(self, "position:y", 40.0, 0.5)
+    tween.tween_parallel().tween_property(self, "scale", Vector2.ZERO, 0.5)
+```
+
+Read it top to bottom like a script, because that's exactly what it is.
+
+## set_delay, set_speed_scale, set_trans per-operation
+
+Every chained operation can override the tween's defaults:
+
+- `.set_delay(seconds)` — delay the start of this operation
+- `.set_trans(Tween.TRANS_*)` — transition curve for this operation only
+- `.set_ease(Tween.EASE_*)` — ease for this operation only
+- `.set_from(value)` — start from a specific value instead of the current one
+
+Use sparingly. If most operations need a non-default transition, call `tween.set_trans()` at the top of the chain instead.
+
+<Callout variant="tip">
+  **`set_from()` is the trick for re-running effects.** Without it, replaying a tween that animated `modulate` from white to red will tween from red (its current value) to red — a no-op. `set_from(Color.WHITE)` pins the starting value regardless of state.
+</Callout>
+
+## Mental model
+
+A tween chain is a **track** with markers. By default, each new call appends to the end of the track. `tween_parallel()` drops the next call into a side-track that plays alongside the current slot. `tween_interval()` inserts empty space. `tween_callback()` is a marker that fires a side effect. Build your UI like a sound designer builds a score — layer the beats, leave room between them, and trust that the tree will play it back frame-accurate.

@@ -1,0 +1,128 @@
+---
+title: "The Tween node"
+group: "Tweens"
+description: "Tween is a node you create at runtime — not one you place in the scene tree. Understanding that shift is half the battle."
+---
+
+<Lede>
+  If you're coming from Godot 3.x, or from almost any other engine, you're expecting `Tween` to be a node you drag into the scene and configure. It's not — not anymore. In Godot 4, **Tween is a runtime-only object** you create with `create_tween()`, chain a few method calls on, and let the engine dispose of when it finishes. This page is about the shape of that object and the few tricks that make it pleasant to use.
+</Lede>
+
+## create_tween, not new Tween
+
+Every `Node` has a method `create_tween()`. Calling it:
+
+1. Creates a fresh `Tween` instance.
+2. Binds it to the calling node — when that node leaves the tree, the tween stops.
+3. Registers it with the scene tree's tween manager so it ticks every frame.
+4. Returns the tween so you can chain calls on it.
+
+```gdscript title="res://vfx/tween_node_basics.gd"
+extends Node2D
+
+func flash_red() -> void:
+    var tween := create_tween()
+    tween.tween_property(self, "modulate", Color.RED, 0.08)
+    tween.tween_property(self, "modulate", Color.WHITE, 0.2)
+```
+
+Two tweens happen sequentially: turn red in 80 ms, fade back in 200 ms. You never put a Tween node in the editor. You never pre-allocate a reusable one.
+
+<Callout variant="info">
+  **Why it changed.** In Godot 3, Tween was a scene-tree node that accumulated a list of interpolations and replayed them via signals. It was hard to compose, awkward to cancel partway, and leaked memory if you forgot to call `reset()`. The Godot 4 rewrite turned Tween into an ephemeral object with a fluent API — and the ergonomics transformed overnight.
+</Callout>
+
+## The lifecycle
+
+A tween goes through a tiny state machine:
+
+<KeyPoints>
+  <KeyPoint title="Running" accent="cyan">
+    As soon as you call `tween_property()` (or `tween_method`, `tween_callback`, `tween_interval`, `tween_parallel`), the tween is scheduled and starts advancing on the next frame.
+  </KeyPoint>
+  <KeyPoint title="Finished" accent="magenta">
+    Once the last chained operation completes, the tween emits `finished` and **auto-kills itself**. The reference you held becomes invalid. Call `create_tween()` again to play it a second time.
+  </KeyPoint>
+</KeyPoints>
+
+The auto-kill is usually what you want. It means you don't have to remember to clean up. But it means this pattern **breaks**:
+
+```gdscript title="res://vfx/tween_reuse_bug.gd"
+extends Node2D
+
+# ❌ Don't do this
+var _tween: Tween
+
+func _ready() -> void:
+    _tween = create_tween()
+    _tween.tween_property(self, "scale", Vector2.ONE, 0.3)
+
+func replay() -> void:
+    # After the first run, _tween is dead. This does nothing.
+    _tween.custom_step(0.3)
+```
+
+Call `create_tween()` every time you want to play the sequence. Tweens are cheap.
+
+## The chain
+
+`Tween` returns itself from every method, so you can fluent-chain. These two forms are equivalent:
+
+```gdscript title="res://vfx/tween_chain_forms.gd"
+# Step-at-a-time
+var tween := create_tween()
+tween.set_trans(Tween.TRANS_QUAD)
+tween.set_ease(Tween.EASE_OUT)
+tween.tween_property(self, "position", target, 0.4)
+
+# Fluent (same thing, one expression)
+create_tween() \
+    .set_trans(Tween.TRANS_QUAD) \
+    .set_ease(Tween.EASE_OUT) \
+    .tween_property(self, "position", target, 0.4)
+```
+
+Which form you prefer is a style call — most teams land on fluent for one-off effects and step-by-step for anything with conditional branches.
+
+## Useful configuration methods
+
+Chained setters that apply to **every subsequent operation** on the tween:
+
+| Method | Effect |
+|---|---|
+| `set_trans(TRANS_*)` | Default transition for tweens that don't specify one |
+| `set_ease(EASE_*)` | Default ease direction |
+| `set_loops(count)` | Loop the entire chain `count` times, or forever with `-1` |
+| `set_parallel(true)` | Every operation after this runs in parallel with the previous one |
+| `set_speed_scale(n)` | Multiply the tween's clock (2.0 = double-speed) |
+| `set_pause_mode(mode)` | Control whether the tween pauses when the scene pauses |
+
+<Callout variant="warn">
+  **`set_loops()` with `-1` is a memory trap if you forget to kill.** A looping tween bound to a short-lived node is fine (the node dies, the tween stops). A looping tween bound to a long-lived node — say, the root scene — needs a `.kill()` call when you're done with the effect, or it'll run forever.
+</Callout>
+
+## Pausing with the game
+
+Tweens participate in the scene tree's pause system. By default, they pause when the tree pauses — which is correct for gameplay effects but *wrong* for a pause menu (you want the menu's own fade-in tween to keep running). Override per-tween:
+
+```gdscript title="res://vfx/pause_menu_tween.gd"
+extends Control
+
+func show_menu() -> void:
+    visible = true
+    modulate.a = 0.0
+    var tween := create_tween()
+    # Keep animating even when the scene is paused
+    tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+    tween.tween_property(self, "modulate:a", 1.0, 0.25)
+```
+
+The three pause modes:
+
+- `TWEEN_PAUSE_BOUND` (default) — follow the bound node's `process_mode`
+- `TWEEN_PAUSE_STOP` — stop when the scene pauses
+- `TWEEN_PAUSE_PROCESS` — ignore pauses; always run
+
+## Mental model
+
+Tween is **a scheduled sequence of deltas**, not a node. You don't store it, you don't reset it, you don't reuse it. You spin one up when you need motion, describe what should happen, and let the tree tick it until it's done. It's closer to `await get_tree().create_timer(...)` in spirit than to the editor-placed nodes it replaces — and once that clicks, the whole API stops feeling weird.

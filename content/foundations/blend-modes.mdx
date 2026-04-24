@@ -1,0 +1,84 @@
+---
+title: "Blend modes"
+group: "Foundations"
+description: "Four blend modes cover 99% of VFX work. Knowing when to reach for each is the shortest path from flat effects to vivid ones."
+---
+
+import { BlendModeComparison } from "@/components/demos/BlendModeComparison";
+
+<Lede>
+  Godot's `CanvasItemMaterial` and `BaseMaterial3D` expose a `blend_mode` property with four practical options. The mode you pick decides whether particles **compose**, **glow**, **tint**, or **darken** — and that choice matters more than particle count, more than lifetime, more than almost anything else about how the effect reads.
+</Lede>
+
+<DemoFrame label="BLEND MODES SIDE BY SIDE">
+  <BlendModeComparison />
+</DemoFrame>
+
+Same emitter, same count, same colors — four different moods. That's what blend mode does.
+
+## The four you'll actually use
+
+<KeyPoints>
+  <KeyPoint title="Mix (default)" accent="cyan">
+    Standard alpha compositing. The particle occludes what's underneath according to its alpha channel. Use for **debris, shrapnel, thrown objects** — anything that reads as a solid thing.
+  </KeyPoint>
+  <KeyPoint title="Add" accent="magenta">
+    Sum the particle's color with what's underneath. Overlapping particles get brighter; a dense cluster trends toward white. Use for **fire, sparks, lasers, explosions, magic** — anything glowing.
+  </KeyPoint>
+</KeyPoints>
+
+The other two come up less often but have their moments.
+
+- **Sub** (`BLEND_MODE_SUB`): subtract the particle's color. Overlapping areas darken. Useful for smoke over a bright sky, rare for much else.
+- **Mul** (`BLEND_MODE_MUL`): multiply the particle's color. Produces a tint effect — good for stained glass shadows, color washes under a screen filter.
+
+## In GDScript
+
+Blend mode is a property of the `CanvasItemMaterial` (or `BaseMaterial3D` in 3D) — **not** of `ParticleProcessMaterial`. The process material controls particle *motion*; the canvas material controls particle *appearance*.
+
+```gdscript title="res://vfx/explosion_additive.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    # Motion: emission shape, velocity, lifetime
+    process_material = preload("res://vfx/explosion_process.tres")
+
+    # Appearance: texture + blend mode
+    texture = preload("res://vfx/flare.png")
+    var canvas_mat := CanvasItemMaterial.new()
+    canvas_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+    material = canvas_mat
+```
+
+In 3D it's the same idea with a different material class:
+
+```gdscript title="res://vfx/muzzle_flash_3d.gd"
+extends GPUParticles3D
+
+func _ready() -> void:
+    var mat := StandardMaterial3D.new()
+    mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+    mat.emission_enabled = true
+    mat.emission = Color(1.0, 0.8, 0.3)
+    material_override = mat
+```
+
+<Callout variant="tip">
+  **Add + HDR + Bloom = shortcut to juice.** If your `WorldEnvironment` has bloom enabled, any additive particle with colors in the HDR range (values above 1.0 via emission in 3D, or modulate with intensity in 2D) will glow through it. That's the visual shorthand for "this particle is emitting light."
+</Callout>
+
+## Common misuse
+
+Two anti-patterns kill more particle effects than anything else:
+
+1. **Everything is additive.** A beginner flips `BLEND_MODE_ADD` on because the first effect they tried (sparks) looked better that way. Then every effect in the game glows, and nothing glows. Additive is for **light-emitting** things. Dirt does not emit light. Blood does not emit light. Set those to **Mix**.
+2. **Dark particles on Mix mode.** A smoke effect with nearly-black particles on Mix mode ends up as a **hole** in the scene — the smoke is occluding the image, not mixing with it. Either use a lighter, more translucent smoke color *or* switch to **Mul** so it reads as a tint rather than a cutout.
+
+<Callout variant="warn">
+  **Add doesn't respect z-ordering.** Additive particles accumulate brightness regardless of the order they're drawn in. That's usually fine, but it means you can't sort them relative to other objects the way Mix blended ones sort. If a bright particle is hiding behind a solid sprite on Add mode, check your layer ordering — you might not have the problem you think you have.
+</Callout>
+
+## Mental model
+
+**Mix says "I am a thing."** **Add says "I am a glow."** Everything else is a special case. When you get stuck deciding between them, ask: *if this effect were in reality, would it emit light?* A spark does. A puff of smoke does not. A tracer bullet does. Dust from a boot heel does not. Let the physics of the thing dictate the blend mode, and the effect will read honestly.

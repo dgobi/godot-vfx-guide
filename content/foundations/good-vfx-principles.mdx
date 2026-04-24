@@ -1,0 +1,55 @@
+---
+title: "What makes good VFX"
+group: "Foundations"
+description: "VFX isn't decoration. It's a language the player reads below conscious thought — and the rules for writing it well are almost boring."
+---
+
+<Lede>
+  Good VFX is not *visual excess* — it's **communication**. A hit should read as a hit before the damage number appears. A pickup should feel collected before the inventory counter updates. Everything else is flourish, and flourish without purpose is noise.
+</Lede>
+
+## The rules nobody writes down
+
+Game-feel gets mystified, but the craft underneath is closer to animation theory than painting. Three principles drive nearly every VFX decision you'll ever make:
+
+<KeyPoints>
+  <KeyPoint title="Anticipation" accent="cyan">
+    Before a big effect, a small one. A **wind-up frame** gives the player time to register what's about to happen. Without anticipation, climactic moments feel flat — the player's eye arrives after the peak.
+  </KeyPoint>
+  <KeyPoint title="Follow-through" accent="magenta">
+    The effect keeps going after the action ends. A slash cuts for 80 ms, but the dust it kicks up lingers for 400 ms. Follow-through is what sells **weight**. No follow-through, no consequence.
+  </KeyPoint>
+</KeyPoints>
+
+The third principle is **readability**. Every effect competes for the player's attention. Two effects stacked on the same visual band cancel each other out — the player sees motion but can't tell what happened. The bar for "good VFX" in a complex scene is not "looks cool"; it's "still reads at 60 frames per second with three other effects firing."
+
+## Why this is a Godot problem
+
+Most beginners reach for `GPUParticles2D` and drown the scene. The engine will happily let you emit 10,000 particles at once with a three-second lifetime on a canvas smaller than a thumbnail. It will not look good. It will look like a bug.
+
+Godot's tools don't come with opinions — you have to bring your own. Every parameter you choose is a vote on readability: `amount`, `lifetime`, `spread`, `scale`, the alpha curve. The defaults are debug-friendly, not ship-friendly.
+
+<Callout variant="tip">
+  **The 5-iteration rule.** First pass: make it work. Second pass: make it readable. Third pass: add follow-through. Fourth pass: subtract 20% of everything. Fifth pass: adjust only what still bothers you. Most effects get better in the subtraction passes, not the additive ones.
+</Callout>
+
+## How to tune by eye
+
+Set `Engine.time_scale` to `0.1` and play the effect. If the anticipation is invisible, extend it. If the follow-through feels cheap, reduce `damping` on the trailing particles. If the peak doesn't punch, add a one-frame `modulate` flash on whatever's being hit.
+
+```gdscript title="res://tools/time_scale_toggle.gd"
+extends Node
+
+# Bind to a debug key. F11 for slow-mo, F12 to reset.
+func _unhandled_input(event: InputEvent) -> void:
+    if event.is_action_pressed("slow_mo"):
+        Engine.time_scale = 0.1
+    elif event.is_action_pressed("normal_speed"):
+        Engine.time_scale = 1.0
+```
+
+The slow-motion loop exposes every timing mistake: the hit that fires before the impact frame, the particle burst that lingers a beat too long, the damage number that beats the shake by 30 ms. You'll fix problems you didn't know existed.
+
+## Mental model
+
+Treat VFX as **punctuation** for gameplay. A period ends a sentence, it doesn't replace it. A hit effect punctuates a swing, it doesn't explain it. If you can remove the effect and the action still reads, the effect was doing its job — amplifying, not substituting. If you can't, the gameplay itself isn't carrying the beat, and no amount of particles will fix that.

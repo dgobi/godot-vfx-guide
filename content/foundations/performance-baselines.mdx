@@ -1,0 +1,85 @@
+---
+title: "Performance baselines"
+group: "Foundations"
+description: "How many particles is 'too many,' in actual numbers, on actual hardware."
+---
+
+<Lede>
+  Performance intuition for VFX is hard to build because the bottleneck keeps moving. A thousand particles on one machine is *fine*; the same thousand on another machine drops you to 40 fps. This page gives you **baselines** so you stop guessing.
+</Lede>
+
+## The frame budget, in real units
+
+At 60 frames per second you have **16.6 ms per frame** to do everything — physics, scripts, AI, rendering, particles, audio. A rough "healthy" share for VFX on a mid-range desktop:
+
+<KeyPoints>
+  <KeyPoint title="VFX budget, 60 fps" accent="cyan">
+    **~2 ms** for all particle + shader + post-process work combined. Not per effect — total. Go over this and you're eating into gameplay logic's budget.
+  </KeyPoint>
+  <KeyPoint title="VFX budget, 30 fps" accent="magenta">
+    **~5 ms**. Mobile, Switch, low-spec PC. Most "console-feel" games target 30 with a longer frame and more VFX headroom.
+  </KeyPoint>
+</KeyPoints>
+
+These numbers are soft. A spike to 4 ms during a boss explosion is fine; a sustained 4 ms during moment-to-moment combat is not. The dangerous failure mode is *gradual averaging up* — you add one effect, it costs 0.4 ms, you don't notice. Six effects later you're spending 2.4 ms on particles before anything dramatic happens.
+
+## Realistic particle counts
+
+These are ballpark **ceilings before you notice frame cost** on a 2020-era desktop GPU (RTX 2060-class), rendering small-to-medium 2D particles without expensive shaders:
+
+| Emitters on screen | Particles each | Notes |
+|---|---|---|
+| 1 | 2,000 | Boss explosion, once — acceptable |
+| 4 | 500 | Combat-scene budget |
+| 10 | 100 | Ambient scene (torches, fireflies, weather) |
+| 20+ | &lt;50 | Footstep dust, hit sparks, UI twinkles |
+
+The multiplier that matters is **particles × emitters × lifetime-seconds × average-coverage-in-pixels**. A 500-particle emitter with 0.3-second lifetime is vastly cheaper than the same 500 at 3-second lifetime — the second version has 10× the average on-screen population.
+
+<Callout variant="tip">
+  **Cut lifetime before you cut amount.** Halving `lifetime` halves the steady-state particle count while keeping your burst density intact. Halving `amount` weakens the initial moment. Readers will feel the second change far more than the first.
+</Callout>
+
+## Overdraw is the real cost
+
+Particle count gets the blame, but **overdraw** — fragment shader runs per pixel — is usually the actual bottleneck. Two scenarios with the same particle count:
+
+```gdscript title="res://vfx/overdraw_comparison.gd"
+# Scenario A — 500 particles, 4×4 px each, no blend
+# Fill cost: ~8,000 px of overdraw. Runs at 0.1 ms.
+material_a.scale_min = 0.1
+material_a.scale_max = 0.2
+
+# Scenario B — 500 particles, 256×256 px each, additive blend
+# Fill cost: ~32,000,000 px of overdraw. Runs at 3+ ms on the same GPU.
+material_b.scale_min = 2.0
+material_b.scale_max = 3.0
+# CanvasItemMaterial with BLEND_MODE_ADD makes every overlapping pixel
+# a second trip through the fragment shader.
+```
+
+Overdraw compounds with **blend mode** (additive and multiply trigger extra fragment work), with **shader complexity** (a dissolve shader samples noise per pixel), and with **screen coverage** (a particle at the bottom of a tall sprite ends up behind every other sprite above it, shading pixels that won't ultimately be visible). The Godot visual profiler reports *draw calls* and *vertices*, but the signal you want is frame time under the "canvas" or "viewport" entries.
+
+## How to profile
+
+Open **Debug → Visible Collision Shapes**… no wait, that's not it. Correct path: open the running game's **Debugger** panel, click **Profiler**, start recording. Look for spikes during the moments you're trying to tune.
+
+```gdscript title="res://vfx/perf_probe.gd"
+extends Node
+
+func _process(_delta: float) -> void:
+    if Engine.get_process_frames() % 60 == 0:
+        var ms := Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
+        var fps := Performance.get_monitor(Performance.TIME_FPS)
+        print("frame: %.2f ms · %.0f fps" % [ms, fps])
+```
+
+Stick a probe like this in your VFX-heavy test scene before you ship. Numbers beat feelings.
+
+<Callout variant="warn">
+  **Don't trust editor framerates.** The editor viewport renders your scene *and* the entire editor UI, which caps your headroom before you start. Always measure in a running build — `F5` or **Run Project** — not in the editor viewport.
+</Callout>
+
+## Mental model
+
+Performance isn't a line you cross, it's a **budget you spend**. Spend it on the moments that matter — the boss dies, the power-up activates, the level starts. Don't spend it on ambient filler. The player's eye saturates on noise within seconds, and the 2 ms you spent on background particles is gone for good.

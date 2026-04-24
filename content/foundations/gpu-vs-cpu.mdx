@@ -1,0 +1,77 @@
+---
+title: "GPU vs CPU particles"
+group: "Foundations"
+description: "Godot ships two particle systems. The engine team has picked a winner — this page is about picking the same one."
+---
+
+<Lede>
+  Godot has two particle node families — `GPUParticles2D` / `GPUParticles3D` and their `CPUParticles*` counterparts — and newcomers assume they're interchangeable. They're not. Since **Godot 4.2**, the engine team has publicly marked CPUParticles as a *maintenance-mode* fallback. GPU is the default now, and the rest of this guide reflects that.
+</Lede>
+
+## The short version
+
+<KeyPoints>
+  <KeyPoint title="Use GPUParticles" accent="cyan">
+    Runs on the GPU. Scales to **thousands** of particles at near-zero CPU cost. Gets the new features (sub-emitters, trails, particle shaders, 4.2+ additions like `amount_ratio` and `interp_to_end`). Default on all modern hardware.
+  </KeyPoint>
+  <KeyPoint title="Use CPUParticles only if…" accent="magenta">
+    You're shipping a Godot 3.x port, targeting an extremely low-end GPU or `compatibility` renderer limitations, or you need particle behavior that reacts to CPU-side game logic (rare — almost always a signal to restructure).
+  </KeyPoint>
+</KeyPoints>
+
+## Why the deprecation
+
+When GPUParticles was introduced it was the "new way," and CPUParticles was the fallback for hardware that couldn't run shaders well. That inverted between 3.x and 4.x: the GPU pipeline matured, the compatibility renderer got better, and maintaining two separate code paths for what should be the same feature became untenable.
+
+With Godot **4.2**, the engine team [formally announced](https://godotengine.org/article/progress-report-state-of-particles/) that:
+
+- All new particle features ship to GPU only.
+- CPU particle bug fixes are honored, but no new capabilities are planned.
+- The inspector now has a **Convert CPUParticles2D → GPUParticles2D** menu item — a one-click migration path.
+
+If you come across a tutorial from 2021 that uses `CPUParticles2D`, use the convert option before you start. The Godot team built it because they want you to migrate.
+
+<Callout variant="info">
+  **If your game targets modern hardware, you'll never write `CPUParticles2D` again after this page.** The rest of this guide is written against `GPUParticles2D` / `GPUParticles3D`. CPU gets a small section toward the end for the one-in-a-hundred case where you actually need it.
+</Callout>
+
+## The honest trade-off
+
+The trade-off isn't "fast vs slow." It's **where the work happens**:
+
+```gdscript title="res://vfx/choose_particle_type.gd"
+# GPU path — runs on the graphics card, driven by ParticleProcessMaterial
+var gpu := GPUParticles2D.new()
+gpu.amount = 512
+gpu.process_material = preload("res://vfx/sparks.tres")
+
+# CPU path — runs on the main thread, properties live on the node itself
+var cpu := CPUParticles2D.new()
+cpu.amount = 512          # 512 particles updated per frame on the CPU
+cpu.gravity = Vector2(0, 400)
+```
+
+Functional similarity, structural difference:
+
+- **GPUParticles** draws per-particle state from a `ParticleProcessMaterial` resource. The CPU tells the GPU "emit N particles with these rules"; the GPU does the per-frame math.
+- **CPUParticles** stores all the same parameters directly on the node. Every frame, the CPU iterates every particle and updates position, velocity, color, alpha — then hands the results to the renderer.
+
+At 100 particles you won't see a difference. At 2,000 you'll watch the CPU path drop frames on mid-range devices while the GPU path costs you almost nothing. At 10,000 the CPU path is gone and the GPU path is still flat.
+
+<Callout variant="warn">
+  **Don't benchmark with default particles.** The visual profiler shows fill-rate cost far more than particle-count cost on both systems. A GPUParticles2D emitting 2,000 tiny sparks is *cheap*; the same 2,000 particles scaled to 256×256 with additive blend is *expensive* no matter which system emitted them. Overdraw is the real cost driver — see [Performance baselines](/guide/foundations/performance-baselines).
+</Callout>
+
+## When CPU still makes sense
+
+Three scenarios, in descending order of plausibility:
+
+1. **Compatibility renderer on very old mobile hardware.** If your target devices have GPUs from before 2015, shader-driven particles can be unstable. CPUParticles bypasses the shader pipeline.
+2. **You're porting a Godot 3.x game and the particles aren't a hot path.** The convert tool handles most cases, but if you're in a crunch, leaving working CPU particles alone is legitimate.
+3. **The particles drive CPU-side game logic.** For example: a spawner where each emitted particle represents a pickup the player can collect. This is almost always a design smell — you probably want discrete `Node2D` instances, not particles. But the capability is there.
+
+If none of these apply, use GPU. The full [When CPU still makes sense](/guide/cpu-particles/when-cpu) page exists for the rare case where one does.
+
+## Mental model
+
+CPUParticles is **Godot 3.x's default that stuck around for continuity**. GPUParticles is **Godot 4.x's default that works on everything the engine still targets**. Both nodes accept the same conceptual settings — direction, spread, lifetime, scale — but only one of them is getting the features a modern game needs. Pick the one the engine team is still investing in, and treat CPU as the "I have a very specific reason" escape hatch.

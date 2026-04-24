@@ -1,0 +1,174 @@
+---
+title: "Common pitfalls"
+group: "Tweens"
+description: "Six mistakes that will eat an afternoon. Avoid them in advance; they're tedious to debug when you're already tired."
+---
+
+<Lede>
+  Tweens in Godot 4 are well-designed, but a few sharp edges remain. Every one of them has cost somebody a long debugging session — usually during a deadline push when things *used to work yesterday*. This page catalogs them so you recognize the symptoms on the first try.
+</Lede>
+
+## 1. Replaying a dead tween
+
+The most common. A tween auto-kills when it finishes, which means holding a reference to it becomes a trap.
+
+```gdscript title="res://vfx/pitfall_dead_tween.gd"
+# ❌ Broken: _tween is dead after the first call to start()
+var _tween: Tween
+
+func start() -> void:
+    _tween = create_tween()
+    _tween.tween_property(self, "position:x", 180.0, 0.3)
+
+func replay() -> void:
+    _tween.custom_step(0.1)  # Does nothing on the 2nd+ call
+```
+
+```gdscript title="res://vfx/pitfall_dead_tween_fixed.gd"
+# ✅ Works: create a new tween every time
+func start() -> void:
+    var tween := create_tween()
+    tween.tween_property(self, "position:x", 180.0, 0.3)
+```
+
+Symptom: the animation plays once, then silently does nothing. No error, no warning. Tweens are cheap — just make a new one each time.
+
+## 2. Looping tween with a persistent reference
+
+If you keep a looping tween reference around but don't kill it when it should stop, it runs forever. Most common on hover effects.
+
+```gdscript title="res://vfx/pitfall_loop_leak.gd"
+# ❌ mouse_exited doesn't stop the pulse
+var _pulse: Tween
+
+func _on_mouse_entered() -> void:
+    _pulse = create_tween().set_loops()
+    _pulse.tween_property(self, "scale", Vector2.ONE * 1.1, 0.4)
+    _pulse.tween_property(self, "scale", Vector2.ONE, 0.4)
+
+func _on_mouse_exited() -> void:
+    pass  # Forgot to kill _pulse
+```
+
+```gdscript title="res://vfx/pitfall_loop_leak_fixed.gd"
+# ✅ Kill it on exit
+func _on_mouse_exited() -> void:
+    if _pulse:
+        _pulse.kill()
+        _pulse = null
+    scale = Vector2.ONE
+```
+
+Symptom: elements keep pulsing after you stop hovering. Eventually multiple overlapping pulses accumulate and the element jitters.
+
+## 3. Starting a tween during `_ready()` on a detached node
+
+A tween is bound to the node that called `create_tween()`. If the node isn't yet in the scene tree, the tween can't tick, and you'll see the node jump directly to its end state.
+
+```gdscript title="res://vfx/pitfall_detached_ready.gd"
+# ❌ Node added to the tree after _ready runs
+var popup := PopupScene.instantiate()
+popup.animate_in()  # Tween created, but popup isn't in the tree yet
+add_child(popup)
+```
+
+```gdscript title="res://vfx/pitfall_detached_ready_fixed.gd"
+# ✅ Add first, then animate
+var popup := PopupScene.instantiate()
+add_child(popup)
+popup.animate_in()
+```
+
+Or, inside the node's own `_ready()`, use `await ready` or `call_deferred("animate_in")` if the tween needs to wait until the instantiation dust settles.
+
+Symptom: the animated property jumps to its target value with no interpolation.
+
+## 4. `process_mode` vs `TWEEN_PAUSE_BOUND`
+
+Tweens follow the **pause mode of their bound node** by default. If you attach a pause-menu tween to a node whose `process_mode` is `PROCESS_MODE_PAUSABLE` (the default), the tween stops when the scene pauses. Which is exactly what you *don't* want for a pause menu.
+
+```gdscript title="res://vfx/pitfall_pause.gd"
+# ❌ Pause menu that freezes at 60% visible when the scene is paused
+extends Control
+
+func show_menu() -> void:
+    modulate.a = 0.0
+    var tween := create_tween()  # Bound to self (PROCESS_MODE_PAUSABLE)
+    tween.tween_property(self, "modulate:a", 1.0, 0.3)
+    get_tree().paused = true  # Happens next frame; tween stops mid-animation
+```
+
+```gdscript title="res://vfx/pitfall_pause_fixed.gd"
+# ✅ Override the tween's pause mode
+func show_menu() -> void:
+    modulate.a = 0.0
+    var tween := create_tween()
+    tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)  # Ignore pause
+    tween.tween_property(self, "modulate:a", 1.0, 0.3)
+    get_tree().paused = true
+```
+
+Or set `process_mode = PROCESS_MODE_ALWAYS` on the menu itself and let the tween inherit that. Either works; the explicit pause mode is usually clearer.
+
+## 5. Replaying with `set_from` to escape stuck state
+
+A tween that animates from a property's *current value* will do nothing on replay if the property is already at the target.
+
+```gdscript title="res://vfx/pitfall_stuck_replay.gd"
+# ❌ Second call flashes nothing — modulate is already red
+func flash_red() -> void:
+    var tween := create_tween()
+    tween.tween_property(self, "modulate", Color.RED, 0.1)
+    tween.tween_property(self, "modulate", Color.WHITE, 0.2)
+```
+
+Wait — that one actually works because the second property call resets modulate back to white, so subsequent calls still animate. A better example:
+
+```gdscript title="res://vfx/pitfall_stuck_set_from.gd"
+# ❌ If the timer gets interrupted, modulate might be left at RED
+func flash_red_only() -> void:
+    var tween := create_tween()
+    tween.tween_property(self, "modulate", Color.RED, 0.1)
+    await get_tree().create_timer(0.5).timeout
+    modulate = Color.WHITE
+
+# ✅ Use set_from to guarantee the start state
+func flash_red_robust() -> void:
+    modulate = Color.WHITE
+    var tween := create_tween()
+    tween.tween_property(self, "modulate", Color.RED, 0.1) \
+        .set_from(Color.WHITE)
+    tween.tween_property(self, "modulate", Color.WHITE, 0.2)
+```
+
+`set_from()` pins the starting value explicitly, so the tween reads consistently regardless of the property's current state.
+
+## 6. Parallel tween on a single property
+
+Starting two parallel tweens on the **same property** is a race. The second one wins. If you don't expect it, the effect looks broken.
+
+```gdscript title="res://vfx/pitfall_double_property.gd"
+# ❌ Both tweens target modulate — the second one wins outright
+func wrong_flash() -> void:
+    var tween := create_tween().set_parallel(true)
+    tween.tween_property(self, "modulate", Color.RED, 0.1)
+    tween.tween_property(self, "modulate", Color.BLUE, 0.1)  # Wins
+```
+
+If you need to combine colors, animate a shader uniform or use `tween_method` with a callback that composes both channels:
+
+```gdscript title="res://vfx/pitfall_double_property_fixed.gd"
+# ✅ One tween, callback composes both effects
+func correct_flash() -> void:
+    var tween := create_tween()
+    tween.tween_method(_blend_modulate, 0.0, 1.0, 0.2)
+
+func _blend_modulate(t: float) -> void:
+    var red_boost := Color(t, 0, 0, 1)
+    var blue_boost := Color(0, 0, t, 1)
+    modulate = Color.WHITE + red_boost + blue_boost
+```
+
+## Mental model
+
+Most tween bugs come from the same two assumptions: that **tweens are permanent** (they auto-kill) and that **tweens are idempotent** (they're not — they read state at the moment they start). Once those two intuitions flip, the rest of the pitfalls collapse into variations on a theme: *create tweens fresh, set your start state explicitly, and kill anything you loop.* The language itself is small; the traps are shallow.

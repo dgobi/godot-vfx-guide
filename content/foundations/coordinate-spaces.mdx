@@ -1,0 +1,78 @@
+---
+title: "Coordinate spaces"
+group: "Foundations"
+description: "local_coords is the most consequential checkbox in the particle inspector, and the one that gets flipped wrong the most."
+---
+
+<Lede>
+  Every particle emitter has a single boolean that changes the **entire feel** of the effect: `local_coords`. It decides whether emitted particles belong to the emitter or to the world — and picking the wrong one is why your torch flame looks like it's dragging a streamer behind it when the character moves.
+</Lede>
+
+## The two modes
+
+Every `GPUParticles2D` / `GPUParticles3D` / `CPUParticles*` has a `local_coords` property. It defaults to `true`.
+
+<KeyPoints>
+  <KeyPoint title="local_coords = true" accent="cyan">
+    Particles live in the emitter's **local space**. Move the emitter and every existing particle moves with it, as if they were children in the scene tree. The emission shape stays attached to the emitter.
+  </KeyPoint>
+  <KeyPoint title="local_coords = false" accent="magenta">
+    Particles live in **world space**. Once emitted, a particle is effectively orphaned — it doesn't care where the emitter goes. The emitter only determines where new particles spawn.
+  </KeyPoint>
+</KeyPoints>
+
+## Which one belongs on which effect
+
+The rule that covers 90% of cases:
+
+- **Is the particle *attached* to the thing?** → `local_coords = true`. Flame on a torch, sparkle on an enchanted sword, bubbles streaming out of a submerged vent.
+- **Is the particle *left behind* by the thing?** → `local_coords = false`. Smoke trail from a rocket, dust from a running character, tire marks, impact lingering where the attack hit.
+
+A third case comes up for emitters that don't move at all: an explosion at a fixed point, an ambient weather effect across a static arena, a portal rooted in place. For those, `local_coords` doesn't matter functionally — either value works. Default to `true` for consistency.
+
+```gdscript title="res://vfx/coord_space_examples.gd"
+# Torch flame — particles should ride on the torch as it's picked up and moved
+$TorchFlame.local_coords = true
+
+# Rocket smoke trail — each puff should stay where it was emitted
+$RocketSmoke.local_coords = false
+
+# Ground impact particles — the emitter is stationary, but the particles
+# also shouldn't jump if the camera parent moves. Use false to be safe.
+$ImpactDebris.local_coords = false
+```
+
+## The footgun
+
+The default is `local_coords = true`. If you spawn a `GPUParticles2D` as a child of a moving player, every particle will lock to the player's coordinate system. A "dust cloud left behind by a dash" becomes a dust cloud that **follows the player around the level**. It's the single most common particle bug.
+
+Fix:
+
+```gdscript title="res://vfx/dash_dust.gd"
+extends GPUParticles2D
+
+func _ready() -> void:
+    local_coords = false  # Must be false or the dust will follow the player
+    one_shot = true
+    emitting = false
+
+func trigger() -> void:
+    restart()
+    emitting = true
+```
+
+<Callout variant="warn">
+  **Reparenting gotcha.** If you toggle `local_coords` at runtime on an active emitter, already-emitted particles *don't* retroactively change coordinate spaces. Flip the flag before you call `restart()` or `emitting = true`. Godot 4.6 honors the switch for future particles only.
+</Callout>
+
+## 3D has a third axis, same rule
+
+`GPUParticles3D` uses the same `local_coords` property. The same "is it attached or left behind" question applies. The only additional wrinkle is that in 3D, parent transforms can include **rotation and scale**, not just translation — which means a rotating emitter in `local_coords = true` mode will spin its particles with it. That's sometimes what you want (a swirling aura around a boss) and sometimes what you don't (a cone of sparks that should fire forward regardless of the shooter's wobble). Again, ask the attached-or-left-behind question.
+
+<Callout variant="tip">
+  **When in doubt, move the emitter while it's running.** Drag the emitter around in the editor while `emitting` is on. Local particles will drag with you; global particles will trail behind. Two seconds of testing tells you which you needed.
+</Callout>
+
+## Mental model
+
+Particles in `local_coords = true` are **attached**, like a beard on a face. Particles in `local_coords = false` are **shed**, like hair on the floor. Both are valid. Neither is correct universally. Pick by asking whether the thing you're modeling belongs to the emitter or belongs to the world — and let the property follow the physics.
