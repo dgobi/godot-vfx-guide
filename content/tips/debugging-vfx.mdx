@@ -1,0 +1,224 @@
+---
+title: "Debugging VFX"
+group: "Tips & Tricks"
+description: "When an effect 'doesn't look right,' the problem is almost always visible — you just need to slow it down to see it."
+---
+
+<Lede>
+  VFX bugs are rarely **broken code**. They're almost always **timing mismatches**, **off-frame particle bursts**, **color ramps a third-too-dim**, or **missing layer sequencing**. You'll never spot these at 60 fps. This page is the toolkit of tricks that slow, freeze, and magnify your effects so their bugs become obvious.
+</Lede>
+
+## Trick 1 — slow everything down
+
+The single most valuable debug tool for VFX is `Engine.time_scale`:
+
+```gdscript title="res://debug/time_scale_toggle.gd"
+extends Node
+
+# F11: slow-mo; F12: normal speed
+func _unhandled_input(event: InputEvent) -> void:
+    if not OS.is_debug_build(): return
+    if event.is_action_pressed("debug_slow_mo"):
+        Engine.time_scale = 0.1
+        print("time_scale = 0.1")
+    elif event.is_action_pressed("debug_normal_speed"):
+        Engine.time_scale = 1.0
+        print("time_scale = 1.0")
+```
+
+Bind this to your debug keys. Now press F11 and every tween, particle, animation, and shader time-based uniform runs at **10× slower**. You can watch a 200 ms hit-flash play out over 2 seconds and immediately see:
+
+- Does the peak land on the right frame?
+- Is the curve smooth or steppy?
+- Do particle bursts match the animation's impact frame, or drift?
+- Is the color ramp sampling correctly through its lifetime?
+
+Most VFX bugs resolve themselves the moment you can *see* them.
+
+<Callout variant="tip">
+  **Ship the debug key.** Keep time-scale toggles in debug builds of your game (`OS.is_debug_build()` gate) so playtesters can report "when I press F11 the hit freezes wrong." You'll fix problems you'd never have seen at full speed.
+</Callout>
+
+## Trick 2 — freeze-frame one-shots
+
+For one-shot emitters (explosions, impact bursts), enable `one_shot = true` and `emitting = false` at startup, then:
+
+```gdscript title="res://debug/freeze_frame.gd"
+extends GPUParticles2D
+
+# Call this to capture a specific frame of the effect
+func freeze_at(fraction_of_lifetime: float) -> void:
+    # Pre-simulate up to the requested point
+    preprocess = fraction_of_lifetime * lifetime
+    emitting = true
+    # Wait one frame so preprocess runs
+    await get_tree().process_frame
+    # Then freeze
+    Engine.time_scale = 0.0
+```
+
+Now you can inspect the effect mid-motion: zoom in, check individual particle positions, verify the alpha curve is rendering correctly at that age. Without freeze-frame, you're trying to read 60 images per second.
+
+## Trick 3 — toggle-off textures to see the raw particles
+
+Particle effects can *look* wrong because of the texture, not the emission. Temporarily set the texture to a solid white circle (or remove it entirely):
+
+```gdscript title="res://debug/texture_toggle.gd"
+func toggle_raw_particles() -> void:
+    if _emitter.texture == _DEBUG_WHITE_DOT:
+        _emitter.texture = _original_texture
+    else:
+        _original_texture = _emitter.texture
+        _emitter.texture = _DEBUG_WHITE_DOT
+```
+
+With all particles rendered as white dots, you can see:
+
+- Is the emission shape correct?
+- Is the spread the right angle?
+- Are particles actually going in the intended direction?
+- Is the amount + lifetime + color ramp producing the right *volume* of particles, independent of their visual shape?
+
+Half of "the explosion looks wrong" bugs are texture problems. Stripping the texture reveals the underlying physics.
+
+## Trick 4 — visualize the emission volume
+
+For emission shapes other than `POINT`, add a temporary debug gizmo:
+
+```gdscript title="res://debug/emission_gizmo.gd"
+extends Node2D
+
+@onready var _emitter: GPUParticles2D = $"../GPUParticles2D"
+
+func _draw() -> void:
+    if not OS.is_debug_build(): return
+    var mat := _emitter.process_material as ParticleProcessMaterial
+    var shape := mat.emission_shape
+    if shape == ParticleProcessMaterial.EMISSION_SHAPE_SPHERE:
+        draw_arc(Vector2.ZERO, mat.emission_sphere_radius, 0, TAU, 32, Color.MAGENTA, 1.0)
+    elif shape == ParticleProcessMaterial.EMISSION_SHAPE_BOX:
+        var ext := mat.emission_box_extents
+        draw_rect(Rect2(-ext.x, -ext.y, ext.x * 2, ext.y * 2), Color.MAGENTA, false, 1.0)
+    elif shape == ParticleProcessMaterial.EMISSION_SHAPE_RING:
+        draw_arc(Vector2.ZERO, mat.emission_ring_radius, 0, TAU, 32, Color.MAGENTA, 1.0)
+        draw_arc(Vector2.ZERO, mat.emission_ring_inner_radius, 0, TAU, 32, Color.MAGENTA, 1.0)
+```
+
+Attach this as a sibling of your emitter. Particles now spawn inside a visible magenta outline of their emission shape. "Why are my sparks not centered on the sword tip?" — instant diagnosis.
+
+## Trick 5 — scale the scene up
+
+Problems that are invisible at 1× become obvious at 4×. If an effect looks "off" but you can't identify why, temporarily increase the editor viewport zoom or scale the test scene up:
+
+```gdscript title="res://debug/scale_inspector.gd"
+extends Camera2D
+
+func _unhandled_input(event: InputEvent) -> void:
+    if event is InputEventKey and event.is_pressed():
+        match (event as InputEventKey).keycode:
+            KEY_KP_ADD:
+                zoom *= 1.2
+            KEY_KP_SUBTRACT:
+                zoom /= 1.2
+```
+
+At 4× zoom you can *see*:
+- Individual particles and their exact sampled colors from the ramp
+- The true edge of a dissolve shader
+- One-pixel gaps between a sprite and its outline
+- Color-banding in a scale curve
+
+The human eye averages fine detail at normal zoom; zooming reveals what's really there.
+
+## Trick 6 — log the actual timings
+
+When an effect feels "off-beat," print timestamps:
+
+```gdscript title="res://debug/timing_log.gd"
+func on_slash_hit() -> void:
+    var t := Time.get_ticks_msec()
+    print("t+%04d: slash connected" % (t - _event_start))
+
+    _spawn_particles()
+    print("t+%04d: particles spawned" % (Time.get_ticks_msec() - _event_start))
+
+    ($/root/Camera as CameraShake).shake(0.3)
+    print("t+%04d: shake triggered" % (Time.get_ticks_msec() - _event_start))
+
+    Engine.time_scale = 0.0
+    await get_tree().create_timer(0.05, false, false, true).timeout
+    Engine.time_scale = 1.0
+    print("t+%04d: hitstop ended" % (Time.get_ticks_msec() - _event_start))
+```
+
+The timing log tells you whether your layers are landing at the right moments. If the particles fire 60 ms after the shake, you've got an ordering problem.
+
+## Trick 7 — toggle shader uniforms in isolation
+
+For a complex shader with many uniforms, test each in isolation by zeroing the others:
+
+```gdscript title="res://debug/shader_uniform_isolation.gd"
+# In the editor, set every uniform but one to its "no effect" value
+# Then watch how the single active uniform affects the rendered sprite
+```
+
+For a dissolve shader: set `edge_thickness = 0`, `edge_brightness = 0`, watch what pure-`progress` looks like. Then reset `progress = 0`, animate `edge_brightness` alone. Each uniform's contribution becomes isolated and debuggable.
+
+## Trick 8 — wireframe for mesh trails
+
+For 3D mesh trails (or 2D mesh trails authored via `MeshInstance2D`), wireframe mode shows the underlying geometry:
+
+```gdscript title="res://debug/wireframe.gd"
+func toggle_wireframe() -> void:
+    RenderingServer.set_debug_generate_wireframes(true)
+    get_viewport().debug_draw = Viewport.DEBUG_DRAW_WIREFRAME
+```
+
+If your mesh trail has twisting, self-intersection, or gaps, wireframe reveals it in one frame. Without it, the filled ribbon hides these artifacts until they read as "something's wrong" without a clear cause.
+
+## Trick 9 — capture + compare
+
+The hardest VFX bug is "the effect looked right yesterday." Record baseline captures:
+
+- Play the effect and screenshot it at a known timestamp (use the freeze-frame trick).
+- Archive the screenshot with a date/commit reference.
+- When the effect looks wrong later, compare current-frame to archive.
+
+Tools like OBS or Godot's own `MovieWriter` API let you record a deterministic clip with a fixed time scale. Invaluable for regression testing VFX tuning.
+
+## Trick 10 — a debug HUD for live effects
+
+For scenes with many active emitters, maintain a live count display:
+
+```gdscript title="res://debug/particle_hud.gd"
+extends CanvasLayer
+
+@onready var _label: Label = $Label
+
+func _process(_delta: float) -> void:
+    if not OS.is_debug_build(): return
+    var emitters := get_tree().get_nodes_in_group("particle_emitters")
+    var total := 0
+    for e in emitters:
+        if e is GPUParticles2D and e.emitting:
+            total += e.amount
+    _label.text = "active emitters: %d · total amount: %d" % [emitters.size(), total]
+```
+
+Add `add_to_group("particle_emitters")` to every emitter. The live count tells you when you're creeping into performance trouble before the frame rate drops.
+
+## The workflow that pays off
+
+All ten tricks together form a debugging workflow:
+
+1. **Observe the bug at normal speed.** Note what feels wrong.
+2. **Drop to 0.1× speed.** Try to identify the exact frame or moment of the problem.
+3. **Freeze-frame at that moment.** Zoom in if necessary.
+4. **Check textures / emission shapes / timing.** Toggle each off to isolate.
+5. **Fix. Re-observe at normal speed.** Confirm the fix holds.
+
+This takes a few minutes per bug. Skipping the slow-down and diving straight to "edit the code and re-run the game" takes an *hour* per bug. The time investment in debug tools pays off the first time you use them.
+
+## Mental model
+
+VFX debugging is **making the invisible visible**. Bugs at 60 fps blur into "feels wrong"; slowed, zoomed, isolated, and frozen, they resolve into specific incorrect values on specific frames. Every trick in this page is a way to expand perceptual bandwidth so you can *see* what the effect is actually doing. Once you see it, the fix is almost always obvious.

@@ -1,0 +1,131 @@
+---
+title: "Learning from other games"
+group: "Tips & Tricks"
+description: "Every polished game you've ever admired is a reference you haven't studied yet. Here's how to decompose effects frame-by-frame into reusable patterns."
+---
+
+<Lede>
+  Every stylistic choice in your game is a choice someone else already made first. Finding VFX inspiration isn't about copying — it's about **understanding the patterns** that produce the feel you want, then combining them in ways that feel native to your game. This page is a protocol for learning from other games: what to look for, how to capture it, and how to translate observation into working code.
+</Lede>
+
+## The protocol
+
+A five-step loop for studying any effect you admire:
+
+<KeyPoints>
+  <KeyPoint title="Capture at normal speed" accent="cyan">
+    Record a 10-second clip of the effect playing in context. Most screen-capture tools work; OBS and the Nvidia overlay on PC are standard. The clip captures the *felt* version of the effect — what the designer intended for the player to experience.
+  </KeyPoint>
+  <KeyPoint title="Slow to 10-25%" accent="magenta">
+    Play the captured clip at 0.1×-0.25× in a video player that supports frame-by-frame scrubbing (VLC, mpv, DaVinci Resolve). Every layer of the effect becomes visible. The dozen things that seemed like "one effect" decompose into six discrete components with staggered timing.
+  </KeyPoint>
+</KeyPoints>
+
+Three more:
+
+- **Name the layers.** For each frame where a new effect starts, write it down. "Frame 0: sword contact, hitstop begins. Frame 4: screen-white flash at 0.6 intensity. Frame 8: particle burst (about 30 particles, gold, radial). Frame 12: hitstop ends."
+- **Measure the timings.** Convert frame counts to milliseconds (at 60fps, 1 frame = 16.6 ms; at 30fps, 1 frame = 33 ms). Your reproduction will use the same *durations* even if your target framerate differs.
+- **Implement one layer, then the next.** Replicate the effect layer by layer in your own game. After each layer compare to the reference. Adjust.
+
+Follow this loop and you can reproduce *any* effect in any game — not identically, but with the same *feel*.
+
+## What to look for
+
+Most VFX moments decompose into the same 4-8 layer categories:
+
+| Layer | What to measure | Typical duration |
+|---|---|---|
+| Animation | Keyframe pose timing | 200-500 ms |
+| Particle burst | Count, direction, spread, color | 300-800 ms |
+| Hit flash | Peak brightness, decay curve | 80-180 ms |
+| Screen shake | Magnitude, duration, decay style | 200-450 ms |
+| Hitstop | Freeze duration | 30-120 ms |
+| Flash overlay | Color, peak opacity | 100-250 ms |
+| Counter/UI tween | Start-end values, curve | 300-600 ms |
+| Sound | Frequency range, tail length | 80-500 ms |
+
+Keep a spreadsheet with these columns for every game you study. After five games, you'll have a vocabulary of typical durations and intensities that covers 95% of what you need.
+
+## Five games worth studying
+
+No single game has all the VFX skills, but each of these is world-class at one or two:
+
+**Hades** — the gold standard for hit impact + particle-driven feedback. Every attack has a unique particle signature; every enemy has a unique hit flash tint; the combined effect of 4-5 enemies in combat is pure layered chaos that still reads cleanly. Study: the hit arc on Stygius's Aspect of Nemesis (heavy thrust + particle trail + flash).
+
+**Celeste** — the master of minimal juice. Few particle effects, precise tween timing, *extremely* good hitstop and screen-shake calibration. Study: the feather dash animation + screen-effect combo.
+
+**Hollow Knight** — environmental ambience and 2D character animation. Every zone has a unique particle personality (spores in Greenpath, snow in Crystal Peak, etc.) layered over tight combat feel. Study: the Nail slash arc + the effect stack when hitting an enemy.
+
+**Hyper Light Drifter** — pixel-art juice masters. Every interaction in the game has at least 3 visual layers despite the constrained art style. Study: the dash animation's particle trail + hit-stop on enemy kills.
+
+**Elden Ring** — AAA 3D VFX. Reference for what a *serious budget* does with particles, shaders, and post-processing. Study: any weapon art animation at 0.25× speed.
+
+## Translating observation to code
+
+A working pattern for reproducing observed effects:
+
+```gdscript title="res://vfx/reference_notes.gd"
+# Reference: Hades — Aspect of Nemesis heavy attack, frames captured at 30fps
+#
+# Frame 0   (t=0):    anticipation pose begins (-0.1s recovery)
+# Frame 4   (t=133):  contact with enemy
+# Frame 4   (t=133):  hitstop begins (lasts 3 frames = 100ms)
+# Frame 5   (t=166):  particle burst (~30 gold + 8 cyan, radial)
+# Frame 5   (t=166):  screen flash overlay 0.5 opacity white
+# Frame 5   (t=166):  shake trauma 0.4
+# Frame 8   (t=266):  normal time resumes, flash decaying
+# Frame 12  (t=400):  flash fully gone, shake ~50% decayed
+# Frame 24  (t=800):  all visual effects complete
+
+const TIMING := {
+    hitstop_ms = 100,
+    particle_count_gold = 30,
+    particle_count_cyan = 8,
+    flash_peak = 0.5,
+    flash_duration_ms = 235,
+    shake_trauma = 0.4,
+    shake_duration_ms = 450,
+}
+
+func heavy_attack_hit(target: Enemy) -> void:
+    # Implementation follows the observed structure 1:1
+    ...
+```
+
+Keep the reference notes as a comment in the implementation file. When the effect feels off later, you have the original decomposition to check against.
+
+## What to *not* copy
+
+Copying pixel-for-pixel produces visual uncanny valley — the effect feels *derivative* rather than yours. Calibrate what you take:
+
+**Take the timing and layer count.** If the reference uses 5 layers across 400 ms, build yours as 5 layers across 400 ms. Those are structural invariants; mimicking them makes your effects feel *coherent*.
+
+**Don't take exact colors or particle counts.** Your game's palette and visual density are yours. Match the reference's *feel* (warm/cool, sparse/dense, subtle/loud) without matching its literal pixels.
+
+**Don't take the animation style.** Celeste's pixel-perfect animations won't look right grafted onto a 3D ARPG. Use the references for *structural* lessons, not *surface* transplantation.
+
+## The anti-reference — games that went wrong
+
+Studying games that *feel bad* is equally useful. When you play a game that feels lifeless despite good art:
+
+- Is there **any** screen shake? Usually no.
+- Do hits have hitstop? Usually no.
+- Do UI elements tween? Usually no — they snap.
+- Is there a hit flash? Usually no, or one so brief you can't tell.
+
+The absence of these techniques — the *un*-juiced baseline — is as informative as studying the polished references. It teaches you what *must* be present for game feel to work, by showing you what happens when it isn't.
+
+## Building a personal VFX lexicon
+
+After a few months of reference-watching, assemble a **personal library**:
+
+- **Screen recordings** of great effects, labeled by their use case
+- **Timing spreadsheets** mapping layers to durations per game
+- **GDScript snippets** of your own reproductions
+- **Screenshots at 4× zoom** showing frame-by-frame decompositions
+
+When you start a new effect, consult this library first. "I need a hit for a heavy axe weapon — let me check my Hades references." You're not copying; you're remembering what good looks like and translating it to your game.
+
+## Mental model
+
+Reference-watching is **turning your game library into a training manual**. Every polished game is simultaneously entertainment and an unpaid VFX tutor if you know how to watch. Slow to 25%, count the layers, name the timings, match the structure without stealing the surface. A year of this practice turns intuition about "feel" into precise, reproducible knowledge.

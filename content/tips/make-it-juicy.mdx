@@ -1,0 +1,99 @@
+---
+title: "Make it feel juicy"
+group: "Tips & Tricks"
+description: "The emotional payoff of the whole guide. Every technique here, layered together, in one three-scene comparison."
+---
+
+import { JuiceRecipeComparison } from "@/components/demos/JuiceRecipeComparison";
+
+<Lede>
+  Juice is not a *feature*. It's an **accumulation of tiny moments** — each one cheap, each one barely noticeable on its own, each one pulling the experience one notch closer to *feel*. A tween here, a particle there, a frame of screen shake, a 60 ms flash. One by one they're invisible. Together they're irresistible.
+</Lede>
+
+<DemoFrame label="A • B • C — THE DIFFERENCE IS SKILL">
+  <JuiceRecipeComparison />
+</DemoFrame>
+
+Three scenes. Same mechanic: click to collect a coin, score goes up by 10. **Scene A** is correct code with no effects — the raw functionality. **Scene B** adds what most tutorials call "feel" — a tween, a small poof, a sound cue. **Scene C** layers every technique this guide has taught you. Click each scene, then click **PLAY** to fire them at once.
+
+The difference between A and C is not talent. It's not time. It's not engine capability. It's **knowing which cheap effects, stacked in which order, at which timing**, produce the sensation players call *juicy*. That knowledge is the subject of this guide.
+
+## The six pillars of juice
+
+<KeyPoints>
+  <KeyPoint title="Never snap, always tween" accent="cyan">
+    Minimum 80 ms for micro-animations, 200-400 ms for state changes. An instantaneous value change reads as a bug; a 100 ms tween reads as intentional. See [Easing gallery](/guide/tweens/easing-gallery) for the twelve curves you'll pick from.
+  </KeyPoint>
+  <KeyPoint title="Hover is a promise" accent="magenta">
+    Signal interactivity *before* the click. A button that doesn't respond to mouse-over communicates "nothing is happening here." A button that scales up 1.04× and glows communicates "yes, click me." See [Tween recipes](/guide/tweens/recipes) for the hover-pulse pattern.
+  </KeyPoint>
+</KeyPoints>
+
+Four more that every juiced game uses:
+
+- **Hit is physical.** Compression on press, recoil on release, overshoot on settle. The combined effect of [tween chaining](/guide/tweens/chaining-parallel) + [BACK easing](/guide/tweens/easing-gallery) is what sells "tactile."
+- **Success is a celebration.** [Pickup poof](/guide/recipes/pickup-poof) + counter spring + brief screen flash. Each one is cheap; together they transform a +10 into a *moment*.
+- **Transitions carry meaning.** Direction, easing, and timing all say something. A menu that flies in from the bottom says "quick info"; one that fades in from center says "important."
+- **Sound and haptics double everything.** Even a 10-byte click sample transforms feel. VFX without SFX is always the weakest version of itself.
+
+## The layering rule
+
+Juice is additive — but **cumulative juice is nauseating**.
+
+Pick **2-3 juicy interactions per screen**. Every interaction being dramatic is exhausting — when everything shouts, nothing does. The 2-3 rule forces you to decide what *deserves* the layered treatment:
+
+- A main action (attack, collect, interact) — always juicy.
+- A state-change moment (level up, boss intro, victory screen) — always juicy.
+- The ambient stuff (menu transitions, UI highlights, secondary effects) — restrained, ideally invisible.
+
+If your inventory screen has the same visual weight as your boss fight, your boss fight isn't landing.
+
+## The temporal structure of a juicy moment
+
+The canonical juicy beat is **300-500 milliseconds** long, structured as:
+
+```
+t=0ms     action fires
+t=10ms    visual confirmation (flash, tween start, particle spawn)
+t=40ms    brief hit-stop if this was an impact
+t=80ms    peak of the elastic/back overshoot
+t=200ms   overshoot settled, counter tween still running
+t=350ms   particle burst decaying, flash faded
+t=500ms   everything at rest
+```
+
+Watching Scene C above in slow motion reveals this structure. The first 40 ms is the *announcement*; the next 150 ms is the *reaction*; the last 300 ms is the *settle*.
+
+Amateurs pile all the effects at t=0ms. Professionals stagger them across the arc so each layer has its own window to register.
+
+## Anti-patterns
+
+Four common over-corrections that ruin juice:
+
+<Callout variant="warn">
+  **Everything bounces.** If every UI element uses ELASTIC easing, ELASTIC stops meaning *alive* and starts meaning *noisy*. Reserve elastic/bounce for climactic moments; use QUAD or CUBIC for the 90% of animations that just need to be competent.
+</Callout>
+
+**Every hit shakes the screen.** Screen shake has a signal-to-noise ratio. If your light attack shakes the screen like a boss kill, neither reads correctly. Reserve shake for the hits that *matter*.
+
+**Every button throbs.** Hover pulse is a tool for the 2-3 most important buttons. A menu where every button pulses looks like an error screen.
+
+**Every tween is ELASTIC.** The most magnificent tween in the world, repeated, becomes wallpaper. Mix your easing palette — ELASTIC for 20%, QUAD for 50%, the rest for accent.
+
+## A mental checklist
+
+When tuning any interaction, walk this list:
+
+1. **Does anything move?** If not, add a tween. This alone covers 50% of juice.
+2. **Is there feedback on input?** Hover, press, release. Not just "did it work" — was the *act of pressing* satisfying?
+3. **Is the moment of success celebrated?** Particles, sound, brief flash. Not necessarily dramatic — a 6-particle poof is plenty for a minor action.
+4. **Is there physical weight?** Compression, overshoot, settle. Without these, interactions feel disconnected from their outcomes.
+5. **Is it subtractable?** If you remove the effect, does the interaction *feel broken*? If yes, the layer is earning its keep. If no, cut it.
+
+## Mental model
+
+A flat game is **a spreadsheet**. Each action is a function call; each result is a cell update. A juicy game is **a conversation**. Each action gets a reaction; each reaction tells the player *what just happened* before they consciously process the mechanics.
+
+You can build the best game in the world, but without juice it feels like operating a database. Twenty minutes of adding particles, tweens, screen shakes, and sound doesn't change what the game *does* — it changes how the game *feels*. And as any player will tell you, feel is the game.
+
+The layering techniques in [Layering like a pro](/guide/tips/layering-like-a-pro) and the full effect catalog across [Recipes](/guide/recipes/explosion), [Shaders](/guide/shaders/hit-flash), and [Tweens](/guide/tweens/easing-gallery) are *ingredients*. This page is the *recipe* for putting them together.

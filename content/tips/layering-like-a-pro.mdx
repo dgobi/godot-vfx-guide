@@ -1,0 +1,221 @@
+---
+title: "Layering like a pro"
+group: "Tips & Tricks"
+description: "The five (or six) layers that turn 'sword hits thing' into a moment. Each layer a minute of work, the combined effect unforgettable."
+---
+
+<Lede>
+  A hit in a polished game isn't **one** effect. It's **five or six**, stacked in a specific order, each running on its own 30-500 ms timeline. Pull them apart frame by frame and each is trivial. Put them together and you get what players call *game feel*. This page builds a sword slash hit from the base animation up, one layer at a time.
+</Lede>
+
+## The starting point — "it works"
+
+A bare-bones hit in GDScript:
+
+```gdscript title="res://player/slash_bare.gd"
+func on_slash_hit(target: Enemy, damage: int) -> void:
+    target.take_damage(damage)
+    # ...done.
+```
+
+Functionally correct. Emotionally flat. The target's HP drops; the player registers the mechanical outcome and nothing else. This is the level most first-implementations ship at.
+
+Let's build it up.
+
+## Layer 1 — the base: the swing animation
+
+The attack starts with the character's swing animation — the art asset you already have. This is **the foundation**. Everything else layers on top.
+
+```gdscript title="res://player/slash_layered.gd"
+@onready var _anim: AnimationPlayer = $AnimationPlayer
+
+func on_slash() -> void:
+    _anim.play("slash")
+    # Layers land during this animation's timeline
+```
+
+The slash animation itself should have crisp timing — wind-up, peak, follow-through. The [anticipation/follow-through principles](/guide/foundations/good-vfx-principles) apply here. If the base animation is weak, no amount of VFX on top saves it.
+
+## Layer 2 — impact particles
+
+The instant the hit connects, spawn sparks at the point of impact. See the [Sparks recipe](/guide/recipes/sparks):
+
+```gdscript title="res://player/slash_layered.gd"
+func on_slash_hit(target: Enemy, damage: int, hit_point: Vector2) -> void:
+    target.take_damage(damage)
+
+    var sparks := SparksScene.instantiate() as GPUParticles2D
+    sparks.global_position = hit_point
+    target.get_parent().add_child(sparks)
+    sparks.restart()
+```
+
+Now the hit has a *location* — the player sees where the blade met the enemy. ~8-15 particles, 0.4s lifetime, additive blend. Small burst, fast death.
+
+**Runtime on a modern machine: 0.1 ms.** Game already feels measurably better.
+
+## Layer 3 — screen shake
+
+A brief jolt to the camera, with damping, so it settles cleanly:
+
+```gdscript title="res://camera/camera_shake.gd"
+extends Camera2D
+
+var _trauma: float = 0.0
+
+func _process(delta: float) -> void:
+    if _trauma > 0.0:
+        _trauma = max(0.0, _trauma - delta * 0.9)  # Decay
+        var mag := _trauma * _trauma * 8.0  # Quadratic — feels heavier
+        offset = Vector2(
+            randf_range(-mag, mag),
+            randf_range(-mag, mag)
+        )
+    else:
+        offset = Vector2.ZERO
+
+func shake(trauma: float) -> void:
+    _trauma = min(1.0, _trauma + trauma)
+```
+
+Trigger:
+
+```gdscript title="res://player/slash_layered.gd"
+func on_slash_hit(...) -> void:
+    # ... particles ...
+    ($/root/Camera as CameraShake).shake(0.3)
+```
+
+Trauma 0.3 for a light hit, 0.6 for a heavy hit, 1.0 for critical/finishing blow. Magnitude scales quadratically with trauma, so doubling trauma **quadruples** the shake. Intentional — it means criticals feel 4× heavier than light hits without you having to tune each case individually.
+
+**Cost: almost zero. Frame cost during shake: ~0.001 ms per frame.**
+
+## Layer 4 — the hit-stop
+
+A brief freeze-frame — maybe 50 ms — where the whole game pauses. Counterintuitive, but this is the magic:
+
+```gdscript title="res://player/slash_layered.gd"
+func on_slash_hit(...) -> void:
+    # ... earlier layers ...
+
+    # Hit-stop: freeze for 50 ms at the moment of impact
+    Engine.time_scale = 0.0
+    await get_tree().create_timer(0.05, false, false, true).timeout
+    Engine.time_scale = 1.0
+```
+
+The `true` at the end of `create_timer` makes the timer ignore `time_scale` — otherwise it would stop along with everything else.
+
+The hit-stop is **the single biggest upgrade** most hits can have. It takes 50 milliseconds of frozen time and returns **dramatically** more impact perception. The player's brain registers the pause as "significant," which retroactively makes the hit feel heavy.
+
+Why 50 ms? Long enough to notice, short enough not to feel like lag. For heavy hits, go to 80 ms; for finishing blows, up to 150 ms. Never over 200 ms — beyond that, players think the game froze.
+
+## Layer 5 — the shader flash
+
+See [Hit flash](/guide/shaders/hit-flash). Apply a white-flash shader on the target sprite for 100-150 ms:
+
+```gdscript title="res://enemy/enemy.gd"
+@onready var _material: ShaderMaterial = $Sprite2D.material
+
+func take_damage(amount: int) -> void:
+    hp -= amount
+    _flash(0.85, 0.12)
+
+func _flash(intensity: float, duration: float) -> void:
+    var tween := create_tween()
+    tween.tween_method(_set_flash, intensity, 0.0, duration) \
+        .set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+
+func _set_flash(value: float) -> void:
+    _material.set_shader_parameter("flash_amount", value)
+```
+
+The target literally lights up at the moment of impact. The player's eye locks onto the flash, confirming the hit registered. Without this layer, multi-target combat becomes confusing — *which* enemy did I hit? With it, crystal clear.
+
+**Cost: one shader + one tween. Effectively free.**
+
+## Layer 6 — sound + haptics
+
+The audible layer. Never optional.
+
+```gdscript title="res://player/slash_layered.gd"
+@onready var _hit_sfx: AudioStreamPlayer = $HitSFX
+@onready var _rumble: HapticController = $/root/Rumble
+
+func on_slash_hit(...) -> void:
+    # ... visual layers ...
+    _hit_sfx.play()
+    _rumble.pulse(0.4, 0.1)
+```
+
+The sound effect should match the hit's weight:
+- Light hit: a crisp "tink" or "thwack," high-frequency, short tail
+- Medium hit: mid-frequency, 100-200 ms, some bass presence
+- Heavy hit: low-frequency boom with a 300+ ms tail
+
+Gamepad rumble via `HapticController.pulse(intensity, duration)` adds a literal physical sensation for controller players. Subtle but game-changing — even a 0.3 intensity rumble for 80 ms noticeably amplifies the feel of a hit.
+
+## The compounded result
+
+Each layer costs under 0.2 ms of frame time and took maybe 15 minutes to implement. Combined cost: ~1 ms per hit, once or twice per second. Totally sustainable.
+
+**The compounded feel is not linear.** Each layer on its own is a 10% improvement; together they produce a 400% improvement. This is why layering is *the* professional VFX skill — the mathematics of combination, not the techniques themselves.
+
+## The full orchestration
+
+Putting it together as an orchestrated event:
+
+```gdscript title="res://player/slash_orchestrated.gd"
+@onready var _anim: AnimationPlayer = $AnimationPlayer
+@onready var _hit_sfx: AudioStreamPlayer = $HitSFX
+@onready var _slash_anim_player: AnimationPlayer = $HitEffect/AnimationPlayer
+
+signal hit_landed(target: Node, damage: int)
+
+func on_slash() -> void:
+    _anim.play("slash")
+    # Actual hit detection fires an area collision, which calls on_slash_hit
+
+func on_slash_hit(target: Enemy, damage: int, hit_point: Vector2) -> void:
+    # Layer 1 is already running (slash animation)
+
+    # Layer 2: impact particles
+    _spawn_impact_particles(hit_point)
+
+    # Layer 3: screen shake
+    ($/root/Camera as CameraShake).shake(0.3 + damage * 0.002)
+
+    # Layer 4: hit-stop
+    Engine.time_scale = 0.0
+    await get_tree().create_timer(0.05, false, false, true).timeout
+    Engine.time_scale = 1.0
+
+    # Layer 5: target flash (fired on the target)
+    target.take_damage(damage)  # Calls _flash() internally
+
+    # Layer 6: sound + haptics
+    _hit_sfx.play()
+    ($/root/Rumble as HapticController).pulse(0.4, 0.1)
+
+    # Bonus: damage number
+    _spawn_damage_number(damage, hit_point)
+
+    # Signal for listeners (VFXDirector, analytics, etc.)
+    hit_landed.emit(target, damage)
+```
+
+Better still, use an [AnimationPlayer](/guide/composition/animation-player) to orchestrate the timing visually, keeping the code thin.
+
+## When to *not* layer
+
+Not every event deserves the full stack. Layering should escalate with stakes:
+
+- **Ambient interactions** (door opens, footstep): zero or one layer. Usually just a tween + particle.
+- **Minor actions** (dialog progress, menu click): two layers — a tween and a sound.
+- **Standard combat** (light hit, pickup): three or four layers — particle + flash + sound + brief shake.
+- **Big moments** (heavy hit, boss kill, level complete): all six layers, with dialed-up intensity.
+- **Climactic moments** (final boss kill, completionist unlock): all six plus something unique — a one-off screen-wide effect, a camera zoom, a slow-motion frame.
+
+## Mental model
+
+Layering is **the chord** to VFX's individual **notes**. Each layer — particle, shader, shake, sound — is a note that sounds fine on its own. Stack them over a ~400 ms window and you produce a chord that resolves into *feel*. Master the notes (the recipes in this guide), then master the chord (this page), and you've learned the skill that separates amateur game VFX from AAA.

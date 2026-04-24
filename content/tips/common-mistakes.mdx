@@ -1,0 +1,96 @@
+---
+title: "Common mistakes"
+group: "Tips & Tricks"
+description: "Ten traps that catch every game's VFX pass. Know them, avoid them, ship cleaner."
+---
+
+<Lede>
+  Every game's first VFX pass makes the **same ten mistakes**. Ship three iterations and most are caught; ship one and most are still in the build. This page is a pre-ship checklist — read it before polish, avoid months of debugging feel issues that were structurally guaranteed from the start.
+</Lede>
+
+## Mistake 1 — everything is additive
+
+The most common mistake in beginner VFX. Additive blend (`BLEND_MODE_ADD` in Godot) makes particles glow — so beginners flip it on everywhere. Result: every effect looks like fire or lasers, and the scene becomes visually illegible.
+
+**Fix:** Reserve additive for **light-emitting things**. Sparks, flames, lasers, magic, bullets. **Don't** use additive for dust, smoke, blood, debris, or anything that reads as *matter*. Those go on Mix blend. See [Blend modes](/guide/foundations/blend-modes).
+
+## Mistake 2 — no curves on scale or alpha
+
+Particles emitted at their full scale + alpha and dying at the same values look like **pixels that abruptly appear and disappear**. No fade-in, no fade-out, no life.
+
+**Fix:** Every particle material should have `scale_curve` and `alpha_curve` assigned. A `ramp-in-out` alpha curve (spawn invisible, hold full, fade to 0) is the bare minimum. A `peak` scale curve (grow then shrink) handles most cases. See [Lifetime curves](/guide/gpu-particles-2d/lifetime-curves).
+
+## Mistake 3 — particle lifetime too long
+
+Ambient emitters set to `lifetime = 5.0` look right at startup but accumulate thousands of particles steady-state. Frame rate silently drops over time. Dev doesn't notice because they're testing fresh scene loads.
+
+**Fix:** Watch the game after 30 seconds of play. Check how many particles are on screen. If it's climbing, cut `lifetime` until the steady-state population stabilizes at sane numbers. See [Performance baselines](/guide/foundations/performance-baselines).
+
+## Mistake 4 — no screen shake on any hit
+
+A hit with no shake has no *weight*. Players pattern-match weight to camera response. Without shake, hits feel like stat changes rather than events.
+
+**Fix:** Screen shake on *every* impact moment, scaled by severity. Light hit: trauma 0.15. Medium: 0.3. Heavy: 0.5. Boss-level: 0.8+. The shake doesn't need to be large — even 2-pixel offset on a light hit is enormously better than zero. See [Layering like a pro](/guide/tips/layering-like-a-pro).
+
+## Mistake 5 — no hit-stop
+
+Related to #4. Without a 30-80 ms freeze on impact, hits feel fast but weightless. Adding hitstop is the **single biggest game-feel upgrade** most games can make.
+
+**Fix:** Set `Engine.time_scale = 0.0` for 30-80 ms on every impact. Use `await get_tree().create_timer(0.05, false, false, true).timeout` to make the timer ignore the zero time scale. Experiment with duration; longer = heavier.
+
+## Mistake 6 — tweening the wrong curve
+
+Most UI tweens default to `Tween.TRANS_LINEAR` or `Tween.TRANS_QUAD.EASE_IN_OUT` and look mechanical as a result.
+
+**Fix:** Default to `TRANS_QUAD` + `EASE_OUT` for most motion — it's the "safe and pleasing" curve. Reach for `BACK` for snap, `ELASTIC` for celebration, `BOUNCE` for impacts. Almost never use linear unless you *specifically need* mechanical motion. See [Easing gallery](/guide/tweens/easing-gallery).
+
+## Mistake 7 — bloom turned up to 11
+
+Bloom is intoxicating. You turn it on, everything glows, you crank the intensity. Six months later you can't read your own UI against the blown-out scene.
+
+**Fix:** Bloom is a **subtle enhancement**. Default `glow_intensity = 0.8`, `glow_hdr_threshold = 1.0`. If things don't glow enough, it's because their emission isn't above the HDR threshold — fix that in materials, not in bloom. See [Bloom tuning](/guide/post-processing/bloom).
+
+## Mistake 8 — hover states that don't exist
+
+A button that doesn't visually respond to mouse-over **communicates that it's not interactive**. Players' subconscious misreads un-hoverable buttons as decoration.
+
+**Fix:** Every interactive element should have a hover tween — `scale = 1.04` is minimal but sufficient. Tween over 100-200 ms for smooth feedback. See [Tween recipes](/guide/tweens/recipes) → hover pulse.
+
+## Mistake 9 — signal-effect coupling in entity code
+
+Enemies calling `SparkParticles.new()` and `SoundPlayer.play()` directly inside their damage handlers. Looks fine until you want to change the visual style globally and discover you need to edit 40 files.
+
+**Fix:** Entities emit signals (`damaged`, `died`, `healed`). VFXDirector / AudioDirector / HUDDirector listen and spawn effects. See [Signal-driven spawning](/guide/composition/signal-spawning).
+
+## Mistake 10 — no audio layer
+
+The most visible mistake, yet the most common. Players respond to audio as strongly as visuals, sometimes more strongly. A visual hit with no sound feels weak even if every other layer is perfect.
+
+**Fix:** Every VFX moment needs an audio cue — even a tiny one. The 10 KB of a hit sample transforms the effect. The sound doesn't need to be great; it needs to *exist*.
+
+## The meta-mistakes
+
+Three patterns that cause all ten mistakes:
+
+**Shipping without playtesting at scale.** Most mistakes compound with time. Play your game for 10 continuous minutes in a noisy scene before believing it "feels fine."
+
+**Tuning at editor zoom.** The editor's default view is not what the player sees. Run the game in windowed mode at the target display resolution before trusting any visual judgment.
+
+**Comparing to nothing.** "It feels okay" means nothing. Compare directly to a reference (see [Learning from other games](/guide/tips/reference-watching)). If your effect is measurably weaker than a comparable moment in a shipped game, it's not okay.
+
+## The one-hour polish pass
+
+If you have an hour before ship and want maximum VFX improvement, do this in order:
+
+1. **Hitstop on every hit** — 10 minutes, massive impact.
+2. **Screen shake on every hit** — 10 minutes, measurable impact.
+3. **Hover tween on every button** — 10 minutes, UX-level impact.
+4. **Alpha curve on every particle emitter** — 15 minutes, scene polish.
+5. **Ensure bloom threshold is 1.0** — 2 minutes, critical.
+6. **Add a sound cue to every VFX moment that lacks one** — 20 minutes, night-and-day.
+
+An hour like this, applied carefully, elevates a game from "correct but flat" to "this feels real." Most games ship without this hour. Yours doesn't have to.
+
+## Mental model
+
+Common mistakes are the **baseline state of VFX work**. Every game starts there. The question isn't whether you'll make these mistakes — you will — but whether you'll notice and fix them before ship. The good news: once you know what to look for, each fix is trivial. Minutes, not days. A checklist is most of the battle.
